@@ -656,6 +656,7 @@ function moveArm(pitchAngle,yawAngle){
  armEuler.set(up-.3*Math.sin(up),yawAngle-.3*Math.sin(yawAngle),0);
  handRoot.position.set(.3,-.52,-3.2).applyEuler(armEuler).add(shoulder);
  handRoot.position.x=THREE.MathUtils.clamp(handRoot.position.x,-2.4,2.4);
+ handRoot.position.z=THREE.MathUtils.clamp(handRoot.position.z,-4.1,8.1); // не сквозь стены
 }
 function animate(){
  requestAnimationFrame(animate);
