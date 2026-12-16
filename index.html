@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DIY VR Controller</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10131c;color:#fff;font-family:Arial,sans-serif;text-align:center;padding:20px}
+h1{color:#36d6d0;font-size:25px}
+button{background:#16aaa5;color:white;border:0;padding:16px 22px;border-radius:12px;font-size:17px;margin:12px}
+#status{color:#ffca58;margin:18px;overflow-wrap:anywhere}
+.scene{height:260px;display:flex;justify-content:center;align-items:center;perspective:600px}
+.controller{width:75px;height:190px;background:linear-gradient(90deg,#555,#bbb,#444);border-radius:35px;border:3px solid #ddd;box-shadow:0 0 35px #16aaa5;transform-style:preserve-3d;position:relative}
+.controller:before{content:"";position:absolute;width:35px;height:35px;border-radius:50%;background:#16aaa5;top:25px;left:20px;box-shadow:0 0 15px #16aaa5}
+.data{background:#202737;padding:15px;border-radius:15px;margin-top:15px}
+.value{color:#36d6d0;font-size:22px;margin:10px}
+.note{color:#b8c2d8;font-size:13px;line-height:1.5}
+</style>
+</head>
+<body>
+<h1>DIY VR CONTROLLER</h1>
+<p>Тест поворотов ESP32 + MPU6050</p>
+<button id="connect">ПОДКЛЮЧИТЬ ESP32</button>
+<div id="status">Не подключено</div>
+<div class="scene"><div class="controller" id="controller"></div></div>
+<div class="data">
+<div class="value">ROLL: <span id="roll">0.0</span>°</div>
+<div class="value">PITCH: <span id="pitch">0.0</span>°</div>
+<div class="value">YAW: <span id="yaw">0.0</span>°</div>
+</div>
+<p class="note">Открой страницу в Chrome на Android через HTTPS. Если устройство не находится, отключи его от nRF Connect.</p>
+<script>
+const SERVICE_UUID="12345678-1234-1234-1234-1234567890ab";
+const CHARACTERISTIC_UUID="abcdefab-1234-1234-1234-abcdefabcdef";
+const statusEl=document.getElementById("status");
+const controller=document.getElementById("controller");
+document.getElementById("connect").addEventListener("click",async()=>{
+  try{
+    if(!navigator.bluetooth){throw new Error("Web Bluetooth недоступен. Открой страницу в Chrome на Android через HTTPS.")}
+    statusEl.textContent="Ищем VR-Controller...";
+    const device=await navigator.bluetooth.requestDevice({filters:[{services:[SERVICE_UUID]}]});
+    statusEl.textContent="Подключаемся...";
+    device.addEventListener("gattserverdisconnected",()=>statusEl.textContent="Связь потеряна");
+    const server=await device.gatt.connect();
+    const service=await server.getPrimaryService(SERVICE_UUID);
+    const characteristic=await service.getCharacteristic(CHARACTERISTIC_UUID);
+    await characteristic.startNotifications();
+    characteristic.addEventListener("characteristicvaluechanged",event=>{
+      const d=event.target.value;
+      if(d.byteLength<6)return;
+      const roll=d.getInt16(0,true)/100;
+      const pitch=d.getInt16(2,true)/100;
+      const yaw=d.getInt16(4,true)/100;
+      document.getElementById("roll").textContent=roll.toFixed(1);
+      document.getElementById("pitch").textContent=pitch.toFixed(1);
+      document.getElementById("yaw").textContent=yaw.toFixed(1);
+      controller.style.transform=`rotateX(${pitch}deg) rotateY(${yaw}deg) rotateZ(${roll}deg)`;
+    });
+    statusEl.textContent="ПОДКЛЮЧЕНО: "+device.name;
+  }catch(e){statusEl.textContent="Ошибка: "+e.message;}
+});
+</script>
+</body>
+</html>
