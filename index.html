@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#101522">
+<title>Quest Hand Controller</title>
+<style>
+:root{color-scheme:dark;--bg:#101522;--panel:#1b2435;--line:#34445c;--cyan:#48e1dc;--muted:#aab7ca}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 50% 0%,#1d3042 0%,var(--bg) 58%);color:#f4f7fb;font:15px system-ui,Arial,sans-serif;min-height:100vh}
+header{padding:18px 16px 8px;text-align:center}
+h1{font-size:21px;letter-spacing:1.5px;margin:0;color:var(--cyan)}
+header p{color:var(--muted);font-size:13px;margin:5px 0}
+main{max-width:760px;margin:auto;padding:8px 14px 26px}
+#stage{height:min(52vh,420px);min-height:280px;border:1px solid #2b4054;border-radius:20px;overflow:hidden;background:linear-gradient(#152337,#0c111d);position:relative;box-shadow:0 12px 35px #0006}
+#view{width:100%;height:100%;display:block}
+.hud{position:absolute;left:12px;right:12px;top:10px;display:flex;justify-content:space-between;pointer-events:none;font-size:12px;color:#d8e5f3}
+.pill{background:#0b1422c9;border:1px solid #3b5368;padding:6px 9px;border-radius:20px}
+#status{margin:12px 2px;color:#ffcf70;font-size:13px;min-height:20px;text-align:center}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button{border:0;border-radius:12px;padding:14px 10px;font-size:15px;font-weight:700;color:#07151a;background:var(--cyan);cursor:pointer}
+button.secondary{background:#29374c;color:#f2f6fb;border:1px solid #43536a}
+button:disabled{opacity:.5}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:12px}
+.panel h2{font-size:14px;margin:0 0 12px;color:#dce9f6}
+.readings{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.reading{background:#111a29;border-radius:10px;padding:10px 5px;text-align:center}
+.reading b{display:block;color:var(--cyan);font-size:19px;font-variant-numeric:tabular-nums}
+.reading span{font-size:11px;color:var(--muted)}
+label{display:flex;justify-content:space-between;gap:10px;color:#dce5f0;font-size:13px}
+input[type=range]{width:100%;accent-color:var(--cyan);margin:14px 0 3px}
+.hint{color:var(--muted);font-size:12px;line-height:1.5;margin:10px 2px}
+footer{color:#7f91a8;font-size:11px;text-align:center;padding:12px}
+</style>
+</head>
+<body>
+<header>
+<h1>QUEST HAND CONTROLLER</h1>
+<p>ESP32 + MPU6050 · BLE · 3D hand preview</p>
+</header>
+<main>
+<section id="stage">
+<canvas id="view"></canvas>
+<div class="hud"><span class="pill" id="linkState">● OFFLINE</span><span class="pill">RIGHT HAND · PREVIEW</span></div>
+</section>
+<div id="status">Нажми «Подключить контроллер».</div>
+<div class="actions">
+<button id="connect">ПОДКЛЮЧИТЬ BLE</button>
+<button class="secondary" id="recenter">RECENTER</button>
+</div>
+<section class="panel">
+<h2>Положение контроллера</h2>
+<div class="readings">
+<div class="reading"><b id="roll">0.0°</b><span>ROLL</span></div>
+<div class="reading"><b id="pitch">0.0°</b><span>PITCH</span></div>
+<div class="reading"><b id="yaw">0.0°</b><span>YAW</span></div>
+</div>
+</section>
+<section class="panel">
+<h2>Чувствительность поворота</h2>
+<label for="sensitivity"><span>Множитель</span><b id="sensValue">1.0×</b></label>
+<input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1">
+<p class="hint">Если виртуальная кисть двигается слишком резко — уменьши значение. RECENTER принимает текущее положение за нейтральное.</p>
+</section>
+<p class="hint">Важно: это пока визуализация поворота кисти, а не полноценное отслеживание положения руки или пальцев. MPU6050 не измеряет перемещение в пространстве.</p>
+</main>
+<footer>DIY VR project · работает в Chrome на Android через HTTPS</footer>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const SERVICE_UUID='12345678-1234-1234-1234-1234567890ab';
+const CHAR_UUID='abcdefab-1234-1234-1234-abcdefabcdef';
+const statusEl=document.getElementById('status');
+const linkState=document.getElementById('linkState');
+const connectBtn=document.getElementById('connect');
+let device=null, characteristic=null;
+let raw={roll:0,pitch:0,yaw:0}, zero={roll:0,pitch:0,yaw:0};
+let connected=false;
+const sens=document.getElementById('sensitivity');
+document.getElementById('sensValue').textContent=Number(sens.value).toFixed(1)+'×';
+sens.addEventListener('input',()=>document.getElementById('sensValue').textContent=Number(sens.value).toFixed(1)+'×');
+
+const canvas=document.getElementById('view');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(36,canvas.clientWidth/canvas.clientHeight,0.1,100);
+camera.position.set(0,0.2,7.8);
+scene.add(new THREE.HemisphereLight(0xddeeff,0x263247,2.0));
+const keyLight=new THREE.DirectionalLight(0xffffff,2.4);keyLight.position.set(3,5,6);scene.add(keyLight);
+const rim=new THREE.DirectionalLight(0x43d9dc,1.5);rim.position.set(-4,1,-3);scene.add(rim);
+const handRoot=new THREE.Group();scene.add(handRoot);
+
+// Quest-inspired stylized right hand: palm, fingers and thumb are separate meshes.
+const skin=new THREE.MeshStandardMaterial({color:0xc98f70,roughness:.72});
+const skinLight=new THREE.MeshStandardMaterial({color:0xe0ad8e,roughness:.68});
+const cuffMat=new THREE.MeshStandardMaterial({color:0x202b3d,metalness:.65,roughness:.3});
+const accentMat=new THREE.MeshStandardMaterial({color:0x39ded8,emissive:0x087c80,emissiveIntensity:1.1,metalness:.3,roughness:.25});
+function sphere(parent,mat,pos,scale){const m=new THREE.Mesh(new THREE.SphereGeometry(1,24,18),mat);m.position.set(...pos);m.scale.set(...scale);parent.add(m);return m;}
+function segment(parent,a,b,r1,r2,mat){
+ const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b),delta=end.clone().sub(start);
+ const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r2,r1,delta.length(),18),mat);
+ mesh.position.copy(start.clone().add(end).multiplyScalar(.5));
+ mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());parent.add(mesh);
+ sphere(parent,mat,a,[r1,r1,r1]);sphere(parent,mat,b,[r2,r2,r2]);return mesh;
+}
+// Palm is oriented upright, wrist at bottom, fingers at top.
+sphere(handRoot,skin,[0,-.15,0],[.68,.88,.25]);
+sphere(handRoot,skinLight,[0,-.03,.12],[.56,.69,.17]);
+// Four fingers with slightly varied lengths.
+const fingerXs=[-.43,-.145,.145,.43];
+const lengths=[1.05,1.28,1.20,.96];
+fingerXs.forEach((x,i)=>{
+ const len=lengths[i],baseY=.42;
+ const r=i===1?.105:.095;
+ segment(handRoot,[x,baseY,0],[x*1.02,baseY+len*.52,.015],r,r*.88,skinLight);
+ segment(handRoot,[x*1.02,baseY+len*.52,.015],[x*1.04,baseY+len,.025],r*.88,r*.72,skinLight);
+});
+// Thumb angles outward.
+segment(handRoot,[-.48,-.05,.02],[-.76,.20,.06],.14,.12,skinLight);
+segment(handRoot,[-.76,.20,.06],[-.91,.48,.07],.12,.085,skinLight);
+// Wrist cuff and glowing top marker.
+const cuff=new THREE.Mesh(new THREE.CylinderGeometry(.39,.43,.34,32),cuffMat);
+cuff.position.set(0,-.91,0);handRoot.add(cuff);
+const ring=new THREE.Mesh(new THREE.TorusGeometry(.405,.035,10,40),accentMat);
+ring.rotation.x=Math.PI/2;ring.position.y=-.76;handRoot.add(ring);
+sphere(handRoot,accentMat,[0,.92,.08],[.075,.075,.045]);
+
+// Small floor grid for depth.
+const grid=new THREE.GridHelper(8,20,0x31536a,0x203448);grid.position.y=-1.65;scene.add(grid);
+function resize(){
+ const w=canvas.clientWidth,h=canvas.clientHeight;
+ if(!w||!h)return;
+ renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(canvas);
+function animate(){
+ requestAnimationFrame(animate);
+ const s=Number(sens.value);
+ const r=(raw.roll-zero.roll)*s;
+ const p=(raw.pitch-zero.pitch)*s;
+ const y=(raw.yaw-zero.yaw)*s;
+ // Visual mapping: roll twists the wrist, pitch tilts forward/back, yaw turns left/right.
+ handRoot.rotation.set(THREE.MathUtils.degToRad(p),THREE.MathUtils.degToRad(y),THREE.MathUtils.degToRad(-r));
+ renderer.render(scene,camera);
+}
+animate();
+
+function showAngles(){
+ document.getElementById('roll').textContent=raw.roll.toFixed(1)+'°';
+ document.getElementById('pitch').textContent=raw.pitch.toFixed(1)+'°';
+ document.getElementById('yaw').textContent=raw.yaw.toFixed(1)+'°';
+}
+function onDisconnected(){
+ connected=false;linkState.textContent='● OFFLINE';linkState.style.color='#ffbd70';
+ statusEl.textContent='Контроллер отключён. Нажми подключение, чтобы соединиться снова.';
+ connectBtn.disabled=false;characteristic=null;
+}
+document.getElementById('connect').addEventListener('click',async()=>{
+ try{
+  if(!navigator.bluetooth)throw new Error('Web Bluetooth недоступен. Открой GitHub Pages в Chrome на Android по HTTPS.');
+  connectBtn.disabled=true;statusEl.textContent='Ищем VR-Controller...';
+  device=await navigator.bluetooth.requestDevice({filters:[{services:[SERVICE_UUID]}]});
+  device.addEventListener('gattserverdisconnected',onDisconnected);
+  statusEl.textContent='Подключаемся к '+(device.name||'ESP32')+'...';
+  const server=await device.gatt.connect();
+  const service=await server.getPrimaryService(SERVICE_UUID);
+  characteristic=await service.getCharacteristic(CHAR_UUID);
+  await characteristic.startNotifications();
+  characteristic.addEventListener('characteristicvaluechanged',event=>{
+   const d=event.target.value;
+   if(d.byteLength<6)return;
+   raw.roll=d.getInt16(0,true)/100;
+   raw.pitch=d.getInt16(2,true)/100;
+   raw.yaw=d.getInt16(4,true)/100;
+   showAngles();
+  });
+  connected=true;linkState.textContent='● CONNECTED';linkState.style.color='#55e5a5';
+  statusEl.textContent='Подключено: '+(device.name||'VR-Controller');
+  connectBtn.disabled=false;
+ }catch(err){
+  statusEl.textContent='Ошибка: '+err.message;
+  connectBtn.disabled=false;
+ }
+});
+document.getElementById('recenter').addEventListener('click',()=>{
+ zero={...raw};
+ statusEl.textContent='Центр установлен. Текущее положение — нейтральное.';
+});
+</script>
+</body>
+</html>
