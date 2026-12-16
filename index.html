@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="theme-color" content="#101522">
-<title>Quest Hand Controller</title>
+<title>Quest Hand Controller — Version 5</title>
 <style>
 :root{color-scheme:dark;--bg:#101522;--panel:#1b2435;--line:#34445c;--cyan:#48e1dc;--muted:#aab7ca}
 *{box-sizing:border-box}
@@ -13,7 +13,7 @@ header{padding:18px 16px 8px;text-align:center}
 h1{font-size:21px;letter-spacing:1.5px;margin:0;color:var(--cyan)}
 header p{color:var(--muted);font-size:13px;margin:5px 0}
 main{max-width:760px;margin:auto;padding:8px 14px 26px}
-#stage{height:min(52vh,420px);min-height:280px;border:1px solid #2b4054;border-radius:20px;overflow:hidden;background:linear-gradient(#152337,#0c111d);position:relative;box-shadow:0 12px 35px #0006}
+#stage{height:min(55vh,470px);min-height:310px;border:1px solid #2b4054;border-radius:20px;overflow:hidden;background:linear-gradient(#152337,#0c111d);position:relative;box-shadow:0 12px 35px #0006}
 #view{width:100%;height:100%;display:block}
 .hud{position:absolute;left:12px;right:12px;top:10px;display:flex;justify-content:space-between;pointer-events:none;font-size:12px;color:#d8e5f3}
 .pill{background:#0b1422c9;border:1px solid #3b5368;padding:6px 9px;border-radius:20px}
@@ -22,6 +22,8 @@ main{max-width:760px;margin:auto;padding:8px 14px 26px}
 button{border:0;border-radius:12px;padding:14px 10px;font-size:15px;font-weight:700;color:#07151a;background:var(--cyan);cursor:pointer}
 button.secondary{background:#29374c;color:#f2f6fb;border:1px solid #43536a}
 button:disabled{opacity:.5}
+#grab{background:#ffbf69;color:#241505}
+#grab.held{background:#ff7d79;color:#250b0b}
 .panel{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:12px}
 .panel h2{font-size:14px;margin:0 0 12px;color:#dce9f6}
 .readings{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
@@ -37,18 +39,29 @@ footer{color:#7f91a8;font-size:11px;text-align:center;padding:12px}
 <body>
 <header>
 <h1>QUEST HAND CONTROLLER</h1>
-<p>ESP32 + MPU6050 · BLE · 3D hand preview</p>
+<p>ESP32 + MPU6050 · BLE · hand tracking preview</p>
 </header>
 <main>
 <section id="stage">
 <canvas id="view"></canvas>
-<div class="hud"><span class="pill" id="linkState">● OFFLINE</span><span class="pill">RIGHT HAND · PREVIEW</span></div>
+<div class="hud"><span class="pill" id="linkState">● OFFLINE</span><span class="pill">INTERACTIVE ROOM · V5</span></div>
 </section>
 <div id="status">Нажми «Подключить контроллер».</div>
 <div class="actions">
 <button id="connect">ПОДКЛЮЧИТЬ BLE</button>
 <button class="secondary" id="recenter">RECENTER</button>
+<button class="secondary" id="gyro">ГИРОСКОП КАМЕРЫ</button>
+<button class="secondary" id="inv-yaw">⇄ ВЛЕВО-ВПРАВО</button>
+<button class="secondary" id="inv-pitch">⇅ ВВЕРХ-ВНИЗ</button>
+<button class="secondary" id="inv-roll">⟳ КРЕН</button>
+<button id="grab" disabled>ВЗЯТЬ ОБЪЕКТ</button>
+<button class="secondary" id="release" disabled>ОТПУСТИТЬ</button>
 </div>
+<section class="panel">
+<h2>Как хватать предметы</h2>
+<p class="hint">Наводи ладонь на куб, шар, цилиндр или кольцо — прицел выходит прямо из ладони и ложится на стену или предмет. Когда предмет подсвечен, нажми «ВЗЯТЬ ОБЪЕКТ». Он прикрепится к руке и будет двигаться вместе с ней. Нажми «ОТПУСТИТЬ», чтобы оставить предмет в комнате. Луч не отображается. MPU6050 отслеживает поворот, но не положение руки.</p>
+<p class="hint" id="objectStatus">Выбранный предмет: нет.</p>
+</section>
 <section class="panel">
 <h2>Положение контроллера</h2>
 <div class="readings">
@@ -61,15 +74,15 @@ footer{color:#7f91a8;font-size:11px;text-align:center;padding:12px}
 <h2>Чувствительность поворота</h2>
 <label for="sensitivity"><span>Множитель</span><b id="sensValue">1.0×</b></label>
 <input id="sensitivity" type="range" min="0.3" max="2.5" step="0.1" value="1">
-<p class="hint">Если виртуальная кисть двигается слишком резко — уменьши значение. RECENTER принимает текущее положение за нейтральное.</p>
+<p class="hint">Если кисть двигается слишком резко — уменьши значение. RECENTER принимает текущее положение за нейтральное.</p>
 </section>
-<p class="hint">Важно: это пока визуализация поворота кисти, а не полноценное отслеживание положения руки или пальцев. MPU6050 не измеряет перемещение в пространстве.</p>
+<p class="hint">Повороты выполняются относительно самой кисти. Пальцы пока неподвижны: для их сгибания понадобятся отдельные датчики.</p>
 </main>
-<footer>DIY VR project · работает в Chrome на Android через HTTPS</footer>
-
+<footer>DIY VR project · Chrome Android · HTTPS</footer>
+ 
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-
+ 
 const SERVICE_UUID='12345678-1234-1234-1234-1234567890ab';
 const CHAR_UUID='abcdefab-1234-1234-1234-abcdefabcdef';
 const statusEl=document.getElementById('status');
@@ -77,90 +90,455 @@ const linkState=document.getElementById('linkState');
 const connectBtn=document.getElementById('connect');
 let device=null, characteristic=null;
 let raw={roll:0,pitch:0,yaw:0}, zero={roll:0,pitch:0,yaw:0};
-let connected=false;
 const sens=document.getElementById('sensitivity');
 document.getElementById('sensValue').textContent=Number(sens.value).toFixed(1)+'×';
 sens.addEventListener('input',()=>document.getElementById('sensValue').textContent=Number(sens.value).toFixed(1)+'×');
-
+ 
 const canvas=document.getElementById('view');
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
 renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=1.12;
+ 
 const scene=new THREE.Scene();
-const camera=new THREE.PerspectiveCamera(36,canvas.clientWidth/canvas.clientHeight,0.1,100);
-camera.position.set(0,0.2,7.8);
-scene.add(new THREE.HemisphereLight(0xddeeff,0x263247,2.0));
-const keyLight=new THREE.DirectionalLight(0xffffff,2.4);keyLight.position.set(3,5,6);scene.add(keyLight);
-const rim=new THREE.DirectionalLight(0x43d9dc,1.5);rim.position.set(-4,1,-3);scene.add(rim);
+const camera=new THREE.PerspectiveCamera(50,canvas.clientWidth/canvas.clientHeight,.1,100);
+camera.position.set(0,.35,5.2);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+scene.add(new THREE.HemisphereLight(0xdde8ff,0x2a2028,1.25));
+const keyLight=new THREE.DirectionalLight(0xffe2ce,3.0);keyLight.position.set(1.8,4.5,1.5);
+keyLight.castShadow=true;keyLight.shadow.mapSize.set(1024,1024);keyLight.shadow.bias=-.0008;
+Object.assign(keyLight.shadow.camera,{left:-6,right:6,top:6,bottom:-6,near:.5,far:16});scene.add(keyLight);
+const fillLight=new THREE.DirectionalLight(0xc6dcff,1.3);fillLight.position.set(-4,1,4);scene.add(fillLight);
+const rim=new THREE.DirectionalLight(0x55dfe0,1.2);rim.position.set(-3,2,-4);scene.add(rim);
+ 
 const handRoot=new THREE.Group();scene.add(handRoot);
-
-// Quest-inspired stylized right hand: palm, fingers and thumb are separate meshes.
-const skin=new THREE.MeshStandardMaterial({color:0xc98f70,roughness:.72});
-const skinLight=new THREE.MeshStandardMaterial({color:0xe0ad8e,roughness:.68});
-const cuffMat=new THREE.MeshStandardMaterial({color:0x202b3d,metalness:.65,roughness:.3});
-const accentMat=new THREE.MeshStandardMaterial({color:0x39ded8,emissive:0x087c80,emissiveIntensity:1.1,metalness:.3,roughness:.25});
-function sphere(parent,mat,pos,scale){const m=new THREE.Mesh(new THREE.SphereGeometry(1,24,18),mat);m.position.set(...pos);m.scale.set(...scale);parent.add(m);return m;}
-function segment(parent,a,b,r1,r2,mat){
- const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b),delta=end.clone().sub(start);
- const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r2,r1,delta.length(),18),mat);
- mesh.position.copy(start.clone().add(end).multiplyScalar(.5));
- mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());parent.add(mesh);
- sphere(parent,mat,a,[r1,r1,r1]);sphere(parent,mat,b,[r2,r2,r2]);return mesh;
+ 
+// Procedural skin texture: fine pores, subtle color variation and soft mottling.
+function makeSkinMaps(){
+  const c=document.createElement('canvas');c.width=512;c.height=512;
+  const ctx=c.getContext('2d');
+  const img=ctx.createImageData(c.width,c.height);
+  let seed=73421;
+  const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+  for(let y=0;y<c.height;y++){
+    for(let x=0;x<c.width;x++){
+      const i=(y*c.width+x)*4;
+      const n=(rand()-.5)*19;
+      const wave=Math.sin(x*.035)*1.8+Math.sin(y*.027)*1.5;
+      img.data[i]=Math.max(0,Math.min(255,205+n+wave));
+      img.data[i+1]=Math.max(0,Math.min(255,151+n*.72+wave*.6));
+      img.data[i+2]=Math.max(0,Math.min(255,123+n*.58));
+      img.data[i+3]=255;
+    }
+  }
+  ctx.putImageData(img,0,0);
+  // Very fine pore marks.
+  for(let i=0;i<9500;i++){
+    const x=rand()*512,y=rand()*512,r=.25+rand()*.65;
+    ctx.fillStyle=rand()>.5?'rgba(91,48,39,.13)':'rgba(255,220,195,.16)';
+    ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+  }
+  const color=new THREE.CanvasTexture(c);
+  color.colorSpace=THREE.SRGBColorSpace;
+  color.wrapS=color.wrapT=THREE.RepeatWrapping;
+  color.repeat.set(1.5,1.5);
+  return color;
 }
-// Palm is oriented upright, wrist at bottom, fingers at top.
-sphere(handRoot,skin,[0,-.15,0],[.68,.88,.25]);
-sphere(handRoot,skinLight,[0,-.03,.12],[.56,.69,.17]);
-// Four fingers with slightly varied lengths.
-const fingerXs=[-.43,-.145,.145,.43];
-const lengths=[1.05,1.28,1.20,.96];
-fingerXs.forEach((x,i)=>{
- const len=lengths[i],baseY=.42;
- const r=i===1?.105:.095;
- segment(handRoot,[x,baseY,0],[x*1.02,baseY+len*.52,.015],r,r*.88,skinLight);
- segment(handRoot,[x*1.02,baseY+len*.52,.015],[x*1.04,baseY+len,.025],r*.88,r*.72,skinLight);
+const skinMap=makeSkinMaps();
+const skin=new THREE.MeshStandardMaterial({map:skinMap,color:0xffffff,roughness:.72,metalness:0});
+const skinLight=new THREE.MeshStandardMaterial({map:skinMap,color:0xffe2d1,roughness:.68});
+const skinShadow=new THREE.MeshStandardMaterial({color:0x9e6251,roughness:.85});
+const nailMat=new THREE.MeshStandardMaterial({color:0xe8c5b5,roughness:.35,metalness:0});
+const nailHighlight=new THREE.MeshStandardMaterial({color:0xffe5d8,roughness:.28});
+const cuffMat=new THREE.MeshStandardMaterial({color:0x202b3d,metalness:.55,roughness:.32});
+const accentMat=new THREE.MeshStandardMaterial({color:0x39ded8,emissive:0x087c80,emissiveIntensity:.85,metalness:.25,roughness:.25});
+ 
+function ellipsoid(parent,mat,pos,scale,rotZ=0){
+  const m=new THREE.Mesh(new THREE.SphereGeometry(1,40,28),mat);
+  m.position.set(...pos);m.scale.set(...scale);m.rotation.z=rotZ;parent.add(m);return m;
+}
+function taperedBone(parent,a,b,rA,rB,mat){
+  const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b),delta=end.clone().sub(start);
+  const mesh=new THREE.Mesh(new THREE.CylinderGeometry(rB,rA,delta.length(),28,1),mat);
+  mesh.position.copy(start.clone().add(end).multiplyScalar(.5));
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.clone().normalize());
+  parent.add(mesh);
+  ellipsoid(parent,mat,a,[rA,rA,rA]);
+  ellipsoid(parent,mat,b,[rB,rB,rB]);
+  return mesh;
+}
+function crease(points,r=.008){
+  const curve=new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)));
+  const mesh=new THREE.Mesh(new THREE.TubeGeometry(curve,28,r,8,false),skinShadow);
+  handRoot.add(mesh);
+}
+ 
+// Palm: rounded silhouette with layered volume to soften its contour.
+const palmShape=new THREE.Shape();
+palmShape.moveTo(-.47,-.70);
+palmShape.bezierCurveTo(-.61,-.48,-.65,.10,-.59,.49);
+palmShape.bezierCurveTo(-.56,.70,-.40,.75,-.27,.64);
+palmShape.bezierCurveTo(-.12,.56,.13,.56,.29,.64);
+palmShape.bezierCurveTo(.44,.75,.59,.66,.61,.45);
+palmShape.bezierCurveTo(.65,.08,.59,-.48,.47,-.70);
+palmShape.bezierCurveTo(.25,-.94,-.25,-.94,-.47,-.70);
+const palmGeo=new THREE.ExtrudeGeometry(palmShape,{depth:.29,bevelEnabled:true,bevelSegments:7,steps:1,bevelSize:.075,bevelThickness:.075,curveSegments:24});
+palmGeo.translate(0,0,-.14);
+const palm=new THREE.Mesh(palmGeo,skin);palm.position.y=-.13;handRoot.add(palm);
+ellipsoid(handRoot,skinLight,[0,-.16,.105],[.48,.55,.105]);
+ellipsoid(handRoot,skin,[-.37,-.22,.105],[.18,.30,.10],-.42);
+ellipsoid(handRoot,skin,[.36,-.24,.095],[.16,.28,.095],.24);
+ 
+// Finger segments with rounded joints, fingertip pads and curved nails.
+const fingers=[
+ {x:-.435,base:.40,j1:.75,j2:1.04,tip:1.32,r:.101},
+ {x:-.145,base:.48,j1:.86,j2:1.22,tip:1.62,r:.112},
+ {x:.145,base:.47,j1:.83,j2:1.15,tip:1.53,r:.108},
+ {x:.435,base:.38,j1:.69,j2:.97,tip:1.28,r:.097}
+];
+fingers.forEach((f,i)=>{
+ const x=f.x,r=f.r;
+ const a=[x,f.base,.025],b=[x*1.005,f.j1,.035],c=[x*1.02,f.j2,.045],d=[x*1.035,f.tip,.045];
+ taperedBone(handRoot,a,b,r,r*.91,skinLight);
+ taperedBone(handRoot,b,c,r*.91,r*.79,skinLight);
+ taperedBone(handRoot,c,d,r*.79,r*.66,skinLight);
+ // Joint pads make the knuckles round rather than cylindrical.
+ ellipsoid(handRoot,skin,[x,f.j1,.055],[r*.98,r*.94,.092]);
+ ellipsoid(handRoot,skin,[x*1.02,f.j2,.06],[r*.83,r*.78,.078]);
+ ellipsoid(handRoot,skinLight,[x*1.035,f.tip-.025,.045],[r*.70,.105,.075]);
+ // Nail plate and narrow lunula highlight.
+ const nail=ellipsoid(handRoot,nailMat,[x*1.035,f.tip-.105,-.04],[r*.48,.105,.022]);
+ nail.rotation.z=(i-1.5)*-.025;
+ ellipsoid(handRoot,nailHighlight,[x*1.035,f.tip-.075,-.06],[r*.27,.035,.008]);
+ // Natural joint folds.
+ crease([[x-r*.68,f.j1-.035,.128],[x,f.j1-.055,.143],[x+r*.68,f.j1-.035,.128]],.008);
+ crease([[x-r*.58,f.j2-.025,.125],[x,f.j2-.045,.139],[x+r*.58,f.j2-.025,.125]],.007);
+ crease([[x-r*.62,f.base+.12,.12],[x,f.base+.095,.135],[x+r*.62,f.base+.12,.12]],.007);
 });
-// Thumb angles outward.
-segment(handRoot,[-.48,-.05,.02],[-.76,.20,.06],.14,.12,skinLight);
-segment(handRoot,[-.76,.20,.06],[-.91,.48,.07],.12,.085,skinLight);
-// Wrist cuff and glowing top marker.
-const cuff=new THREE.Mesh(new THREE.CylinderGeometry(.39,.43,.34,32),cuffMat);
-cuff.position.set(0,-.91,0);handRoot.add(cuff);
-const ring=new THREE.Mesh(new THREE.TorusGeometry(.405,.035,10,40),accentMat);
-ring.rotation.x=Math.PI/2;ring.position.y=-.76;handRoot.add(ring);
-sphere(handRoot,accentMat,[0,.92,.08],[.075,.075,.045]);
-
-// Small floor grid for depth.
-const grid=new THREE.GridHelper(8,20,0x31536a,0x203448);grid.position.y=-1.65;scene.add(grid);
+ 
+// Thumb with broad then tapered phalanx, positioned diagonally across the palm.
+taperedBone(handRoot,[-.43,-.30,.07],[-.68,-.08,.09],.145,.132,skinLight);
+ellipsoid(handRoot,skin,[-.58,-.16,.095],[.17,.20,.11],-.65);
+taperedBone(handRoot,[-.68,-.08,.09],[-.88,.27,.10],.125,.092,skinLight);
+ellipsoid(handRoot,skinLight,[-.89,.28,.10],[.10,.14,.09],-.48);
+const thumbNail=ellipsoid(handRoot,nailMat,[-.91,.32,.02],[.052,.078,.018],-.48);
+crease([[-.77,.00,.185],[-.70,-.015,.198],[-.64,.015,.185]],.008);
+ 
+// Palm creases and anatomical pads.
+crease([[-.34,.04,.165],[-.20,-.025,.18],[.00,-.06,.18],[.22,.015,.165]],.010);
+crease([[-.28,-.27,.17],[-.12,-.34,.185],[.10,-.34,.18],[.29,-.25,.16]],.009);
+crease([[-.10,.38,.15],[.02,.32,.16],[.16,.34,.15]],.007);
+for(const x of [-.43,-.145,.145,.435]) ellipsoid(handRoot,skin,[x,.43,.095],[.09,.10,.055]);
+ 
+// Wrist transitions into the forearm; the cuff is a small sci-fi accent, not a controller.
+ellipsoid(handRoot,skin,[0,-.76,0],[.32,.36,.19]);
+ellipsoid(handRoot,skinLight,[0,-.83,.035],[.29,.23,.16]);
+const cuff=new THREE.Mesh(new THREE.CylinderGeometry(.30,.34,.25,48),cuffMat);
+cuff.position.set(0,-1.02,0);handRoot.add(cuff);
+const cuffRing=new THREE.Mesh(new THREE.TorusGeometry(.315,.022,12,56),accentMat);
+cuffRing.rotation.x=Math.PI/2;cuffRing.position.y=-.89;handRoot.add(cuffRing);
+ 
+// Комната-коробка: плитка, перспектива, тени.
+const surfaces=[]; // всё, на что может лечь прицел
+function tileMap(base,line,rx,ry){
+ const c=document.createElement('canvas');c.width=c.height=128;
+ const g=c.getContext('2d');
+ g.fillStyle=base;g.fillRect(0,0,128,128);
+ g.strokeStyle=line;g.lineWidth=4;g.strokeRect(0,0,128,128);
+ const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;
+ t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rx,ry);t.anisotropy=8;return t;
+}
+function wall(w,h,map,pos,rx,ry){
+ const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshStandardMaterial({map,roughness:.85}));
+ m.position.set(...pos);m.rotation.set(rx,ry,0);m.receiveShadow=true;
+ scene.add(m);surfaces.push(m);return m;
+}
+function box(w,h,d,color,pos,glow){
+ const mat=glow?new THREE.MeshBasicMaterial({color}):new THREE.MeshStandardMaterial({color,roughness:.6});
+ const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+ m.position.set(...pos);m.castShadow=m.receiveShadow=!glow;scene.add(m);return m;
+}
+const H=Math.PI/2;
+wall(5.6,4.2,tileMap('#4a6585','#324761',6,4),[0,.3,5.5],0,Math.PI);  // стена за спиной
+wall(5.6,10,tileMap('#3a4a60','#1b2535',7,12),[0,-1.8,.5],-H,0);      // пол
+wall(5.6,10,tileMap('#222d40','#151d2b',4,7),[0,2.4,.5],H,0);         // потолок
+wall(5.6,4.2,tileMap('#4a6585','#324761',6,4),[0,.3,-4.5],0,0);       // дальняя стена
+wall(10,4.2,tileMap('#34495f','#22344a',11,4),[-2.8,.3,.5],0,H);      // левая
+wall(10,4.2,tileMap('#34495f','#22344a',11,4),[2.8,.3,.5],0,-H);      // правая
+for(const x of [-2.78,2.78]){
+ box(.04,.05,9,0x48e1dc,[x,-1.77,0],true);                            // подсветка у пола
+ for(const z of [-3,-1,1]) surfaces.push(box(.14,4.2,.22,0x26364a,[x,.3,z])); // колонны
+}
+for(const z of [-3,-.5]){
+ box(1.6,.04,.25,0xe8f6ff,[0,2.37,z],true);                           // лампы
+ const l=new THREE.PointLight(0xbfdcff,5,7,1.6);l.position.set(0,2,z);scene.add(l);
+}
+for(const [x,z] of [[-1.5,-2.2],[0,-3],[1.6,-2.4]]) surfaces.push(box(.85,1.2,.85,0x55687f,[x,-1.2,z]));
+ 
+// Модель зеркалим по Z: ладонь смотрит в комнату, к нам — тыльная сторона.
+const handModel=new THREE.Group();
+handModel.add(...handRoot.children);
+handModel.scale.z=-1;
+handRoot.add(handModel);
+handModel.traverse(o=>{if(o.isMesh)o.castShadow=true;});
+handRoot.position.set(.8,-.95,1.2);
+handRoot.scale.setScalar(.55);
+ 
+// Objects are selected by aiming the palm reticle at them, then using the buttons.
+const objectMaterials=[
+ new THREE.MeshStandardMaterial({color:0x35c9c6,metalness:.22,roughness:.32}),
+ new THREE.MeshStandardMaterial({color:0xffb45c,metalness:.12,roughness:.4}),
+ new THREE.MeshStandardMaterial({color:0x9b8cff,metalness:.18,roughness:.3}),
+ new THREE.MeshStandardMaterial({color:0x8bd48b,metalness:.1,roughness:.38})
+];
+const interactables=[];
+function addInteractable(name,geometry,material,position){
+ const mesh=new THREE.Mesh(geometry,material);
+ mesh.position.set(...position);
+ mesh.castShadow=mesh.receiveShadow=true;mesh.userData.objectName=name;
+ scene.add(mesh);interactables.push(mesh);return mesh;
+}
+addInteractable('Куб',new THREE.BoxGeometry(.72,.72,.72),objectMaterials[0],[-1.5,-.24,-2.2]);
+addInteractable('Шар',new THREE.SphereGeometry(.4,36,28),objectMaterials[1],[0,-.2,-3]);
+addInteractable('Цилиндр',new THREE.CylinderGeometry(.34,.34,.78,36),objectMaterials[2],[1.6,-.21,-2.4]);
+addInteractable('Кольцо',new THREE.TorusGeometry(.38,.13,16,48),objectMaterials[3],[-.9,.8,-4.35]);
+ 
+const selectionRing=new THREE.Mesh(
+  new THREE.TorusGeometry(.53,.025,8,48),
+  new THREE.MeshBasicMaterial({color:0xffdf72})
+);
+selectionRing.visible=false;scene.add(selectionRing);
+ 
+// Прицел: кольцо с точкой, которое ложится на поверхность. Луч не рисуется.
+const reticle=new THREE.Group();
+const markMat=new THREE.MeshBasicMaterial({color:0x65fff2,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-4});
+reticle.add(new THREE.Mesh(new THREE.RingGeometry(.075,.1,40),markMat),new THREE.Mesh(new THREE.CircleGeometry(.028,24),markMat));
+scene.add(reticle);
+const forwardZ=new THREE.Vector3(0,0,1),hitNormal=new THREE.Vector3();
+ 
+let selectedObject=null, heldObject=null;
+const raycaster=new THREE.Raycaster();
+const aimOrigin=new THREE.Vector3();
+const aimDirection=new THREE.Vector3();
+const localAimDirection=new THREE.Vector3(0,0,-1); // перпендикуляр из ладони
+const aimPoint=new THREE.Vector3();
+const objectStatus=document.getElementById('objectStatus');
+const grabButton=document.getElementById('grab');
+const releaseButton=document.getElementById('release');
+ 
+function setSelected(obj){
+  if(selectedObject===obj)return;
+  selectedObject=obj;
+  selectionRing.visible=!!obj;
+  if(obj){
+    selectionRing.position.copy(obj.position);
+    selectionRing.quaternion.copy(obj.quaternion);
+    const size=new THREE.Box3().setFromObject(obj).getBoundingSphere(new THREE.Sphere()).radius;
+    selectionRing.scale.setScalar(Math.max(1,size/.53));
+    objectStatus.textContent='Прицел наведён: '+obj.userData.objectName+'. Нажми «ВЗЯТЬ ОБЪЕКТ».';
+  }else{
+    objectStatus.textContent='Прицел ни на что не наведён.';
+  }
+  grabButton.disabled=!obj||!!heldObject;
+}
+ 
+function updatePalmAim(){
+  handRoot.updateMatrixWorld(true);
+  aimOrigin.set(0,-.15,-.22);
+  handRoot.localToWorld(aimOrigin); // центр ладони
+  aimDirection.copy(localAimDirection).applyQuaternion(handRoot.quaternion).normalize();
+  raycaster.set(aimOrigin,aimDirection);
+  const targets=surfaces.concat(interactables.filter(o=>o!==heldObject));
+  const hit=raycaster.intersectObjects(targets,false)[0];
+  reticle.visible=!!hit;
+  if(hit){
+    hitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
+    reticle.position.copy(hit.point).addScaledVector(hitNormal,.02);
+    reticle.quaternion.setFromUnitVectors(forwardZ,hitNormal);
+    reticle.scale.setScalar(THREE.MathUtils.clamp(hit.distance*.22,.7,1.6));
+  }
+  if(!heldObject)setSelected(hit&&interactables.includes(hit.object)?hit.object:null);
+}
+ 
+grabButton.addEventListener('click',()=>{
+  if(!selectedObject||heldObject)return;
+  heldObject=selectedObject;
+  handRoot.attach(heldObject);
+  heldObject.position.set(0,-.1,-.75);
+  heldObject.rotation.set(0,0,0);
+  selectionRing.visible=false;
+  grabButton.disabled=true;releaseButton.disabled=false;
+  grabButton.classList.add('held');
+  grabButton.textContent='ПРЕДМЕТ В РУКЕ';
+  objectStatus.textContent='В руке: '+heldObject.userData.objectName+'. Нажми «ОТПУСТИТЬ», чтобы отпустить.';
+});
+ 
+releaseButton.addEventListener('click',()=>{
+  if(!heldObject)return;
+  const released=heldObject;
+  scene.attach(released);
+  heldObject=null;
+  selectedObject=null;
+  selectionRing.visible=false;
+  grabButton.classList.remove('held');
+  grabButton.textContent='ВЗЯТЬ ОБЪЕКТ';
+  grabButton.disabled=true;releaseButton.disabled=true;
+  objectStatus.textContent='Предмет отпущен: '+released.userData.objectName+'. Наведи прицел, чтобы выбрать другой.';
+});
+ 
+ 
+// Quaternion composition: each new rotation is applied around the hand's current local axis.
+// This prevents yaw/roll from behaving like fixed world-axis movements when the hand is tilted.
+const qPitch=new THREE.Quaternion(),qYaw=new THREE.Quaternion(),qRoll=new THREE.Quaternion();
+const localX=new THREE.Vector3(1,0,0),localY=new THREE.Vector3(0,1,0),localZ=new THREE.Vector3(0,0,1);
+const finalQ=new THREE.Quaternion();
 function resize(){
  const w=canvas.clientWidth,h=canvas.clientHeight;
  if(!w||!h)return;
  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
 }
 new ResizeObserver(resize).observe(canvas);
+ 
+// Направления осей: переключаются кнопками и запоминаются.
+const dir={yaw:1,pitch:1,roll:1};
+try{Object.assign(dir,JSON.parse(localStorage.getItem('vrDir')||'{}'));}catch(e){}
+for(const k of ['yaw','pitch','roll'])document.getElementById('inv-'+k).addEventListener('click',()=>{
+ dir[k]*=-1;
+ try{localStorage.setItem('vrDir',JSON.stringify(dir));}catch(e){}
+});
+// Обзор пальцем: работает и без гироскопа.
+let lookX=0,lookY=0,drag=null;
+canvas.style.touchAction='none';
+canvas.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener('pointerup',()=>drag=null);
+canvas.addEventListener('pointercancel',()=>drag=null);
+canvas.addEventListener('pointermove',e=>{
+ if(!drag||gyroOn)return;
+ lookX+=(e.clientX-drag[0])*.005;
+ lookY=THREE.MathUtils.clamp(lookY+(e.clientY-drag[1])*.005,-1.2,1.2);
+ drag=[e.clientX,e.clientY];
+ camera.rotation.set(lookY,lookX,0,'YXZ');lookAround(lookX);
+});
+// Обзор гироскопом телефона: одна картинка, без деления на глаза.
+let yaw0=null,gyroOn=false,lastOri=null;
+const gyroEuler=new THREE.Euler(),gyroQ=new THREE.Quaternion(),fixQ=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2);
+const upY=new THREE.Vector3(0,1,0),outZ=new THREE.Vector3(0,0,1);
+const handBase=new THREE.Vector3(.8,-.95,1.2).sub(camera.position);
+function lookAround(yawAngle){ // рука остаётся перед тобой при повороте
+ handRoot.position.copy(handBase).applyAxisAngle(upY,yawAngle).add(camera.position);
+}
+// Три источника по очереди: Sensor API, deviceorientation, «сырой» гироскоп devicemotion.
+const gyroBtn=document.getElementById('gyro');
+const info=document.createElement('div');
+info.style.cssText='grid-column:1/-1;font-size:12px;opacity:.75;text-align:center';
+gyroBtn.parentNode.appendChild(info);
+let sensor=null,source=null,startTime=0,lastMotion=0,count={ori:0,oriEmpty:0,motion:0},sensorError='нет';
+const rad=THREE.MathUtils.degToRad,screenQ=new THREE.Quaternion(),sensorQ=new THREE.Quaternion();
+const screenFix=()=>screenQ.setFromAxisAngle(outZ,-rad(screen.orientation?.angle||0));
+function show(name){ // выравниваем взгляд вперёд и ставим руку перед ним
+ if(source!==name){source=name;info.textContent='Гироскоп работает: '+name;}
+ const heading=gyroEuler.setFromQuaternion(camera.quaternion,'YXZ').y;
+ if(yaw0===null)yaw0=heading;
+ camera.quaternion.premultiply(gyroQ.setFromAxisAngle(upY,-yaw0));
+ lookAround(heading-yaw0);
+}
+function onOrientation(e){
+ if(!gyroOn||source==='sensor')return;
+ if(e.beta===null){count.oriEmpty++;return;}
+ count.ori++;lastOri=e;
+ gyroEuler.set(rad(e.beta),rad(e.alpha||0),-rad(e.gamma||0),'YXZ');
+ camera.quaternion.setFromEuler(gyroEuler).multiply(fixQ).multiply(screenFix());
+ show('orientation');
+}
+function onMotion(e){
+ const w=e.rotationRate;
+ if(!gyroOn||!w||w.alpha===null)return;
+ count.motion++;
+ const dt=Math.min((e.timeStamp-lastMotion)/1000,.1);lastMotion=e.timeStamp;
+ if(source==='sensor'||source==='orientation'||performance.now()-startTime<1000)return;
+ if(source!=='motion'){yaw0=0;camera.quaternion.identity();}
+ const v=new THREE.Vector3(rad(w.alpha),rad(w.beta),rad(w.gamma)).applyAxisAngle(outZ,rad(screen.orientation?.angle||0));
+ const angle=v.length()*dt;
+ if(angle)camera.quaternion.multiply(sensorQ.setFromAxisAngle(v.normalize(),angle)).normalize();
+ if(source!=='motion'){source='motion';info.textContent='Гироскоп работает: motion';}
+ lookAround(gyroEuler.setFromQuaternion(camera.quaternion,'YXZ').y);
+}
+window.addEventListener('deviceorientation',onOrientation);
+window.addEventListener('devicemotion',onMotion);
+function startSensor(){
+ if(!window.RelativeOrientationSensor){sensorError='не поддерживается';return;}
+ try{
+  sensor=new RelativeOrientationSensor({frequency:60});
+  sensor.addEventListener('error',e=>sensorError=e.error.name);
+  sensor.addEventListener('reading',()=>{
+   if(!gyroOn)return;
+   camera.quaternion.copy(fixQ).multiply(sensorQ.fromArray(sensor.quaternion)).multiply(screenFix());
+   show('sensor');
+  });
+  sensor.start();
+ }catch(err){sensorError=err.name;}
+}
+gyroBtn.addEventListener('click',async()=>{
+ gyroOn=!gyroOn;yaw0=null;source=null;lookX=lookY=0;
+ sensor?.stop();sensor=null;
+ gyroBtn.textContent=gyroOn?'ГИРОСКОП: ВКЛ':'ГИРОСКОП КАМЕРЫ';
+ info.textContent=gyroOn?'Ищу гироскоп…':'';
+ if(!gyroOn){camera.quaternion.identity();lookAround(0);return;}
+ startTime=performance.now();count={ori:0,oriEmpty:0,motion:0};sensorError='нет';
+ for(const E of [window.DeviceOrientationEvent,window.DeviceMotionEvent]){
+  try{await E?.requestPermission?.();}catch(e){}
+ }
+ startSensor();
+ const t=startTime;
+ setTimeout(()=>{
+  if(gyroOn&&t===startTime&&!source)info.textContent=`Нет данных. sensor: ${sensorError}; orientation: ${count.ori}/${count.oriEmpty}; motion: ${count.motion}; https: ${isSecureContext}; iframe: ${window!==window.top}`;
+ },3000);
+});
+document.getElementById('recenter').addEventListener('click',()=>{yaw0=null;if(!gyroOn){lookX=lookY=0;camera.quaternion.identity();lookAround(0);}});
+ 
 function animate(){
  requestAnimationFrame(animate);
+ if(selectedObject && !heldObject){
+  selectionRing.position.copy(selectedObject.position);
+  selectionRing.quaternion.copy(selectedObject.quaternion);
+ }
  const s=Number(sens.value);
- const r=(raw.roll-zero.roll)*s;
- const p=(raw.pitch-zero.pitch)*s;
- const y=(raw.yaw-zero.yaw)*s;
- // Visual mapping: roll twists the wrist, pitch tilts forward/back, yaw turns left/right.
- handRoot.rotation.set(THREE.MathUtils.degToRad(-p),THREE.MathUtils.degToRad(y),THREE.MathUtils.degToRad(-r));
+ const r=THREE.MathUtils.degToRad((raw.roll-zero.roll)*s);
+ const p=THREE.MathUtils.degToRad((raw.pitch-zero.pitch)*s);
+ const y=THREE.MathUtils.degToRad((raw.yaw-zero.yaw)*s);
+ // Наклон вниз = рука вниз. Multiplication order makes yaw and roll local to the hand.
+ qPitch.setFromAxisAngle(localX,p*dir.pitch);
+ qYaw.setFromAxisAngle(localY,y*dir.yaw);
+ qRoll.setFromAxisAngle(localZ,r*dir.roll);
+ finalQ.copy(qPitch).multiply(qYaw).multiply(qRoll);
+ handRoot.quaternion.copy(finalQ);
+ updatePalmAim();
  renderer.render(scene,camera);
 }
 animate();
-
+ 
 function showAngles(){
  document.getElementById('roll').textContent=raw.roll.toFixed(1)+'°';
  document.getElementById('pitch').textContent=raw.pitch.toFixed(1)+'°';
  document.getElementById('yaw').textContent=raw.yaw.toFixed(1)+'°';
 }
+// Физическая кнопка: нажал — взял, отпустил — положил.
+let buttonDown=false;
+function setButton(down){
+ if(down===buttonDown)return;
+ buttonDown=down;
+ (down?grabButton:releaseButton).click(); // выключенная кнопка клик игнорирует
+}
 function onDisconnected(){
- connected=false;linkState.textContent='● OFFLINE';linkState.style.color='#ffbd70';
+ setButton(false);
+ linkState.textContent='● OFFLINE';linkState.style.color='#ffbd70';
  statusEl.textContent='Контроллер отключён. Нажми подключение, чтобы соединиться снова.';
  connectBtn.disabled=false;characteristic=null;
 }
-document.getElementById('connect').addEventListener('click',async()=>{
+connectBtn.addEventListener('click',async()=>{
  try{
   if(!navigator.bluetooth)throw new Error('Web Bluetooth недоступен. Открой GitHub Pages в Chrome на Android по HTTPS.');
   connectBtn.disabled=true;statusEl.textContent='Ищем VR-Controller...';
@@ -172,14 +550,14 @@ document.getElementById('connect').addEventListener('click',async()=>{
   characteristic=await service.getCharacteristic(CHAR_UUID);
   await characteristic.startNotifications();
   characteristic.addEventListener('characteristicvaluechanged',event=>{
-   const d=event.target.value;
-   if(d.byteLength<6)return;
+   const d=event.target.value;if(d.byteLength<6)return;
    raw.roll=d.getInt16(0,true)/100;
    raw.pitch=d.getInt16(2,true)/100;
    raw.yaw=d.getInt16(4,true)/100;
    showAngles();
+   if(d.byteLength>=7)setButton(d.getUint8(6)===1);
   });
-  connected=true;linkState.textContent='● CONNECTED';linkState.style.color='#55e5a5';
+  linkState.textContent='● CONNECTED';linkState.style.color='#55e5a5';
   statusEl.textContent='Подключено: '+(device.name||'VR-Controller');
   connectBtn.disabled=false;
  }catch(err){
