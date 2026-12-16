@@ -79,10 +79,10 @@ footer{color:#7f91a8;font-size:11px;text-align:center;padding:12px}
 <p class="hint">Повороты выполняются относительно самой кисти. Пальцы пока неподвижны: для их сгибания понадобятся отдельные датчики.</p>
 </main>
 <footer>DIY VR project · Chrome Android · HTTPS</footer>
- 
+
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
- 
+
 const SERVICE_UUID='12345678-1234-1234-1234-1234567890ab';
 const CHAR_UUID='abcdefab-1234-1234-1234-abcdefabcdef';
 const statusEl=document.getElementById('status');
@@ -93,7 +93,7 @@ let raw={roll:0,pitch:0,yaw:0}, zero={roll:0,pitch:0,yaw:0};
 const sens=document.getElementById('sensitivity');
 document.getElementById('sensValue').textContent=Number(sens.value).toFixed(1)+'×';
 sens.addEventListener('input',()=>document.getElementById('sensValue').textContent=Number(sens.value).toFixed(1)+'×');
- 
+
 const canvas=document.getElementById('view');
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,2));
@@ -101,7 +101,7 @@ renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.12;
- 
+
 const scene=new THREE.Scene();
 const camera=new THREE.PerspectiveCamera(50,canvas.clientWidth/canvas.clientHeight,.1,100);
 camera.position.set(0,.35,5.2);
@@ -113,9 +113,9 @@ keyLight.castShadow=true;keyLight.shadow.mapSize.set(1024,1024);keyLight.shadow.
 Object.assign(keyLight.shadow.camera,{left:-6,right:6,top:6,bottom:-6,near:.5,far:16});scene.add(keyLight);
 const fillLight=new THREE.DirectionalLight(0xc6dcff,1.3);fillLight.position.set(-4,1,4);scene.add(fillLight);
 const rim=new THREE.DirectionalLight(0x55dfe0,1.2);rim.position.set(-3,2,-4);scene.add(rim);
- 
+
 const handRoot=new THREE.Group();scene.add(handRoot);
- 
+
 // Procedural skin texture: fine pores, subtle color variation and soft mottling.
 function makeSkinMaps(){
   const c=document.createElement('canvas');c.width=512;c.height=512;
@@ -155,7 +155,7 @@ const nailMat=new THREE.MeshStandardMaterial({color:0xe8c5b5,roughness:.35,metal
 const nailHighlight=new THREE.MeshStandardMaterial({color:0xffe5d8,roughness:.28});
 const cuffMat=new THREE.MeshStandardMaterial({color:0x202b3d,metalness:.55,roughness:.32});
 const accentMat=new THREE.MeshStandardMaterial({color:0x39ded8,emissive:0x087c80,emissiveIntensity:.85,metalness:.25,roughness:.25});
- 
+
 function ellipsoid(parent,mat,pos,scale,rotZ=0){
   const m=new THREE.Mesh(new THREE.SphereGeometry(1,40,28),mat);
   m.position.set(...pos);m.scale.set(...scale);m.rotation.z=rotZ;parent.add(m);return m;
@@ -175,7 +175,7 @@ function crease(points,r=.008){
   const mesh=new THREE.Mesh(new THREE.TubeGeometry(curve,28,r,8,false),skinShadow);
   handRoot.add(mesh);
 }
- 
+
 // Palm: rounded silhouette with layered volume to soften its contour.
 const palmShape=new THREE.Shape();
 palmShape.moveTo(-.47,-.70);
@@ -191,7 +191,16 @@ const palm=new THREE.Mesh(palmGeo,skin);palm.position.y=-.13;handRoot.add(palm);
 ellipsoid(handRoot,skinLight,[0,-.16,.105],[.48,.55,.105]);
 ellipsoid(handRoot,skin,[-.37,-.22,.105],[.18,.30,.10],-.42);
 ellipsoid(handRoot,skin,[.36,-.24,.095],[.16,.28,.095],.24);
- 
+
+const joints=[];
+function rig(from,points,limits){ // раскладывает уже созданные детали пальца по суставам
+ const parts=handRoot.children.slice(from),g=points.map(q=>{const n=new THREE.Group();n.position.set(...q);return n;});
+ handRoot.add(g[0]);
+ for(let i=1;i<g.length;i++)g[i-1].attach(g[i]);
+ const c=new THREE.Vector3();
+ for(const m of parts){new THREE.Box3().setFromObject(m).getCenter(c);g[limits.filter(l=>c.y>l).length].attach(m);}
+ joints.push(g);
+}
 // Finger segments with rounded joints, fingertip pads and curved nails.
 const fingers=[
  {x:-.435,base:.40,j1:.75,j2:1.04,tip:1.32,r:.101},
@@ -200,7 +209,7 @@ const fingers=[
  {x:.435,base:.38,j1:.69,j2:.97,tip:1.28,r:.097}
 ];
 fingers.forEach((f,i)=>{
- const x=f.x,r=f.r;
+ const x=f.x,r=f.r,from=handRoot.children.length;
  const a=[x,f.base,.025],b=[x*1.005,f.j1,.035],c=[x*1.02,f.j2,.045],d=[x*1.035,f.tip,.045];
  taperedBone(handRoot,a,b,r,r*.91,skinLight);
  taperedBone(handRoot,b,c,r*.91,r*.79,skinLight);
@@ -217,22 +226,28 @@ fingers.forEach((f,i)=>{
  crease([[x-r*.68,f.j1-.035,.128],[x,f.j1-.055,.143],[x+r*.68,f.j1-.035,.128]],.008);
  crease([[x-r*.58,f.j2-.025,.125],[x,f.j2-.045,.139],[x+r*.58,f.j2-.025,.125]],.007);
  crease([[x-r*.62,f.base+.12,.12],[x,f.base+.095,.135],[x+r*.62,f.base+.12,.12]],.007);
+ rig(from,[[x,f.base,.02],[x,f.j1,.035],[x*1.02,f.j2,.045]],[f.j1+.01,f.j2+.01]);
 });
- 
+
 // Thumb with broad then tapered phalanx, positioned diagonally across the palm.
+const thumbFrom=handRoot.children.length;
 taperedBone(handRoot,[-.43,-.30,.07],[-.68,-.08,.09],.145,.132,skinLight);
 ellipsoid(handRoot,skin,[-.58,-.16,.095],[.17,.20,.11],-.65);
 taperedBone(handRoot,[-.68,-.08,.09],[-.88,.27,.10],.125,.092,skinLight);
 ellipsoid(handRoot,skinLight,[-.89,.28,.10],[.10,.14,.09],-.48);
 const thumbNail=ellipsoid(handRoot,nailMat,[-.91,.32,.02],[.052,.078,.018],-.48);
 crease([[-.77,.00,.185],[-.70,-.015,.198],[-.64,.015,.185]],.008);
- 
+
+const thumbAxis=new THREE.Vector3(.66,.62,0).normalize();
+const thumb=new THREE.Group();thumb.position.set(-.43,-.30,.07);
+const thumbParts=handRoot.children.slice(thumbFrom);handRoot.add(thumb);thumbParts.forEach(m=>thumb.attach(m));
+
 // Palm creases and anatomical pads.
 crease([[-.34,.04,.165],[-.20,-.025,.18],[.00,-.06,.18],[.22,.015,.165]],.010);
 crease([[-.28,-.27,.17],[-.12,-.34,.185],[.10,-.34,.18],[.29,-.25,.16]],.009);
 crease([[-.10,.38,.15],[.02,.32,.16],[.16,.34,.15]],.007);
 for(const x of [-.43,-.145,.145,.435]) ellipsoid(handRoot,skin,[x,.43,.095],[.09,.10,.055]);
- 
+
 // Wrist transitions into the forearm; the cuff is a small sci-fi accent, not a controller.
 ellipsoid(handRoot,skin,[0,-.76,0],[.32,.36,.19]);
 ellipsoid(handRoot,skinLight,[0,-.83,.035],[.29,.23,.16]);
@@ -240,7 +255,7 @@ const cuff=new THREE.Mesh(new THREE.CylinderGeometry(.30,.34,.25,48),cuffMat);
 cuff.position.set(0,-1.02,0);handRoot.add(cuff);
 const cuffRing=new THREE.Mesh(new THREE.TorusGeometry(.315,.022,12,56),accentMat);
 cuffRing.rotation.x=Math.PI/2;cuffRing.position.y=-.89;handRoot.add(cuffRing);
- 
+
 // Комната-коробка: плитка, перспектива, тени.
 const surfaces=[]; // всё, на что может лечь прицел
 function tileMap(base,line,rx,ry){
@@ -262,12 +277,12 @@ function box(w,h,d,color,pos,glow){
  m.position.set(...pos);m.castShadow=m.receiveShadow=!glow;scene.add(m);return m;
 }
 const H=Math.PI/2;
-wall(5.6,4.2,tileMap('#4a6585','#324761',6,4),[0,.3,5.5],0,Math.PI);  // стена за спиной
-wall(5.6,10,tileMap('#3a4a60','#1b2535',7,12),[0,-1.8,.5],-H,0);      // пол
-wall(5.6,10,tileMap('#222d40','#151d2b',4,7),[0,2.4,.5],H,0);         // потолок
+wall(5.6,4.2,tileMap('#4a6585','#324761',6,4),[0,.3,8.5],0,Math.PI);  // стена за спиной
+wall(5.6,13,tileMap('#3a4a60','#1b2535',7,16),[0,-1.8,2],-H,0);      // пол
+wall(5.6,13,tileMap('#222d40','#151d2b',4,9),[0,2.4,2],H,0);         // потолок
 wall(5.6,4.2,tileMap('#4a6585','#324761',6,4),[0,.3,-4.5],0,0);       // дальняя стена
-wall(10,4.2,tileMap('#34495f','#22344a',11,4),[-2.8,.3,.5],0,H);      // левая
-wall(10,4.2,tileMap('#34495f','#22344a',11,4),[2.8,.3,.5],0,-H);      // правая
+wall(13,4.2,tileMap('#34495f','#22344a',14,4),[-2.8,.3,2],0,H);      // левая
+wall(13,4.2,tileMap('#34495f','#22344a',14,4),[2.8,.3,2],0,-H);      // правая
 for(const x of [-2.78,2.78]){
  box(.04,.05,9,0x48e1dc,[x,-1.77,0],true);                            // подсветка у пола
  for(const z of [-3,-1,1]) surfaces.push(box(.14,4.2,.22,0x26364a,[x,.3,z])); // колонны
@@ -277,7 +292,7 @@ for(const z of [-3,-.5]){
  const l=new THREE.PointLight(0xbfdcff,5,7,1.6);l.position.set(0,2,z);scene.add(l);
 }
 for(const [x,z] of [[-1.5,-2.2],[0,-3],[1.6,-2.4]]) surfaces.push(box(.85,1.2,.85,0x55687f,[x,-1.2,z]));
- 
+
 // Модель зеркалим по Z: ладонь смотрит в комнату, к нам — тыльная сторона.
 const handModel=new THREE.Group();
 handModel.add(...handRoot.children);
@@ -285,8 +300,8 @@ handModel.scale.z=-1;
 handRoot.add(handModel);
 handModel.traverse(o=>{if(o.isMesh)o.castShadow=true;});
 handRoot.position.set(.8,-.95,1.2);
-handRoot.scale.setScalar(.55);
- 
+handRoot.scale.setScalar(.45);
+
 // Objects are selected by aiming the palm reticle at them, then using the buttons.
 const objectMaterials=[
  new THREE.MeshStandardMaterial({color:0x35c9c6,metalness:.22,roughness:.32}),
@@ -305,20 +320,20 @@ addInteractable('Куб',new THREE.BoxGeometry(.72,.72,.72),objectMaterials[0],[
 addInteractable('Шар',new THREE.SphereGeometry(.4,36,28),objectMaterials[1],[0,-.2,-3]);
 addInteractable('Цилиндр',new THREE.CylinderGeometry(.34,.34,.78,36),objectMaterials[2],[1.6,-.21,-2.4]);
 addInteractable('Кольцо',new THREE.TorusGeometry(.38,.13,16,48),objectMaterials[3],[-.9,.8,-4.35]);
- 
+
 const selectionRing=new THREE.Mesh(
   new THREE.TorusGeometry(.53,.025,8,48),
   new THREE.MeshBasicMaterial({color:0xffdf72})
 );
 selectionRing.visible=false;scene.add(selectionRing);
- 
+
 // Прицел: кольцо с точкой, которое ложится на поверхность. Луч не рисуется.
 const reticle=new THREE.Group();
 const markMat=new THREE.MeshBasicMaterial({color:0x65fff2,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-4});
 reticle.add(new THREE.Mesh(new THREE.RingGeometry(.075,.1,40),markMat),new THREE.Mesh(new THREE.CircleGeometry(.028,24),markMat));
 scene.add(reticle);
 const forwardZ=new THREE.Vector3(0,0,1),hitNormal=new THREE.Vector3();
- 
+
 let selectedObject=null, heldObject=null;
 const raycaster=new THREE.Raycaster();
 const aimOrigin=new THREE.Vector3();
@@ -328,7 +343,7 @@ const aimPoint=new THREE.Vector3();
 const objectStatus=document.getElementById('objectStatus');
 const grabButton=document.getElementById('grab');
 const releaseButton=document.getElementById('release');
- 
+
 function setSelected(obj){
   if(selectedObject===obj)return;
   selectedObject=obj;
@@ -344,7 +359,7 @@ function setSelected(obj){
   }
   grabButton.disabled=!obj||!!heldObject;
 }
- 
+
 function updatePalmAim(){
   handRoot.updateMatrixWorld(true);
   aimOrigin.set(0,-.15,-.22);
@@ -352,7 +367,10 @@ function updatePalmAim(){
   aimDirection.copy(localAimDirection).applyQuaternion(handRoot.quaternion).normalize();
   raycaster.set(aimOrigin,aimDirection);
   const targets=surfaces.concat(interactables.filter(o=>o!==heldObject));
-  const hit=raycaster.intersectObjects(targets,false)[0];
+  const menuHit=menu.visible?raycaster.intersectObjects(menuItems,false)[0]:null;
+  const hit=menuHit||raycaster.intersectObjects(targets,false)[0];
+  const next=menuHit?menuHit.object:null;
+  if(next!==hover){hover=next;menuItems.forEach(m=>m.scale.setScalar(m===hover?1.08:1));if(hover)beep(1200,.06);}
   reticle.visible=!!hit;
   if(hit){
     hitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
@@ -361,35 +379,170 @@ function updatePalmAim(){
     reticle.scale.setScalar(THREE.MathUtils.clamp(hit.distance*.22,.7,1.6));
   }
   if(!heldObject)setSelected(hit&&interactables.includes(hit.object)?hit.object:null);
+  grabButton.disabled=!!heldObject||(!selectedObject&&!hover);
 }
- 
-grabButton.addEventListener('click',()=>{
-  if(!selectedObject||heldObject)return;
-  heldObject=selectedObject;
-  handRoot.attach(heldObject);
-  heldObject.position.set(0,-.1,-.75);
-  heldObject.rotation.set(0,0,0);
-  selectionRing.visible=false;
-  grabButton.disabled=true;releaseButton.disabled=false;
-  grabButton.classList.add('held');
-  grabButton.textContent='ПРЕДМЕТ В РУКЕ';
-  objectStatus.textContent='В руке: '+heldObject.userData.objectName+'. Нажми «ОТПУСТИТЬ», чтобы отпустить.';
+
+// ---------- Меню в комнате ----------
+let gravity=true,hover=null,pressed=false,curl=.15,palmTime=0;
+const menu=new THREE.Group();menu.visible=false;scene.add(menu);
+function label(mesh,text){
+ const c=document.createElement('canvas');c.width=512;c.height=112;
+ const g=c.getContext('2d');
+ g.fillStyle='#10202f';g.fillRect(0,0,512,112);
+ g.strokeStyle='#48e1dc';g.lineWidth=6;g.strokeRect(3,3,506,106);
+ g.fillStyle='#e8fbff';g.font='bold 40px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText(text,256,58);
+ mesh.material.map?.dispose();
+ mesh.material.map=new THREE.CanvasTexture(c);mesh.material.map.colorSpace=THREE.SRGBColorSpace;mesh.material.needsUpdate=true;
+}
+const menuItems=[
+ ['ГРАВИТАЦИЯ: ВКЛ',m=>{gravity=!gravity;label(m,'ГРАВИТАЦИЯ: '+(gravity?'ВКЛ':'ВЫКЛ'));
+   if(!gravity)bodies.forEach(o=>{o.userData.awake=true;o.userData.v.y+=.35;});else bodies.forEach(o=>o.userData.awake=true);}],
+ ['ВЕРНУТЬ ПРЕДМЕТЫ',()=>{drop(false);bodies.forEach(o=>{o.position.copy(o.userData.home);o.rotation.set(0,0,0);o.userData.v.set(0,0,0);o.userData.awake=false;});}],
+ ['ЦЕНТРОВАТЬ РУКУ',()=>document.getElementById('recenter').click()],
+ ['ПОВЕРНУТЬ СТИК',()=>{stickTurn=(stickTurn+1)%4;try{localStorage.setItem('vrStick',stickTurn);}catch(e){}}],
+ ['ЗАКРЫТЬ',()=>{}]
+].map(([text,run],i)=>{
+ const m=new THREE.Mesh(new THREE.PlaneGeometry(1.5,.33),new THREE.MeshBasicMaterial());
+ m.position.y=.57-i*.38;m.userData.run=run;label(m,text);menu.add(m);return m;
 });
- 
-releaseButton.addEventListener('click',()=>{
-  if(!heldObject)return;
-  const released=heldObject;
-  scene.attach(released);
-  heldObject=null;
-  selectedObject=null;
-  selectionRing.visible=false;
-  grabButton.classList.remove('held');
-  grabButton.textContent='ВЗЯТЬ ОБЪЕКТ';
-  grabButton.disabled=true;releaseButton.disabled=true;
-  objectStatus.textContent='Предмет отпущен: '+released.userData.objectName+'. Наведи прицел, чтобы выбрать другой.';
-});
- 
- 
+function toggleMenu(open=!menu.visible){
+ menu.visible=open;hover=null;
+ if(!open)return;
+ const f=camera.getWorldDirection(new THREE.Vector3());f.y=0;f.normalize();
+ menu.position.copy(camera.position).addScaledVector(f,3);menu.lookAt(camera.position);menu.updateMatrixWorld(true);
+ beep(660,.15);
+}
+const menuButton=document.createElement('button');menuButton.className='secondary';menuButton.textContent='☰ МЕНЮ';
+menuButton.addEventListener('click',()=>toggleMenu());grabButton.parentNode.insertBefore(menuButton,grabButton);
+
+// ---------- Звук и отдача ----------
+let audio=null;
+window.addEventListener('pointerdown',()=>{audio=audio||new AudioContext();audio.resume();});
+function beep(freq,vol,at){
+ if(!audio)return;
+ const o=audio.createOscillator(),g=audio.createGain(),pan=audio.createStereoPanner(),t=audio.currentTime;
+ o.frequency.setValueAtTime(freq,t);o.frequency.exponentialRampToValueAtTime(freq*.5,t+.12);
+ g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+.14);
+ if(at)pan.pan.value=THREE.MathUtils.clamp(at.clone().applyMatrix4(camera.matrixWorldInverse).x/2,-1,1);
+ o.connect(g).connect(pan).connect(audio.destination);o.start(t);o.stop(t+.15);
+}
+
+// ---------- Взять / отпустить / бросить ----------
+const bodies=interactables;
+for(const o of bodies){
+ const size=new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3());
+ o.userData.r=o.geometry.type==='TorusGeometry'?size.x/2:size.y/2;
+ o.userData.home=o.position.clone();o.userData.v=new THREE.Vector3();o.userData.awake=false;
+}
+const swing=new THREE.Vector3(),lastAim=new THREE.Vector3(0,0,-1),holdPoint=new THREE.Vector3();
+function drop(throwIt){
+ if(!heldObject)return;
+ const o=heldObject,speed=swing.length();
+ o.userData.v.set(0,0,0);
+ if(throwIt&&speed>1.2)o.userData.v.copy(swing).multiplyScalar(2).addScaledVector(aimDirection,speed*1.5).clampLength(0,10);
+ o.userData.awake=true;heldObject=null;selectedObject=null;
+ grabButton.classList.remove('held');grabButton.textContent='ВЗЯТЬ ОБЪЕКТ';releaseButton.disabled=true;
+}
+function press(){
+ pressed=true;
+ if(hover){const m=hover;beep(880,.2);m.userData.run(m);if(m!==menuItems[0])toggleMenu(false);return;}
+ if(heldObject)return;
+ if(!selectedObject){toggleMenu();return;}
+ heldObject=selectedObject;selectionRing.visible=false;
+ grabButton.classList.add('held');grabButton.textContent='ПРЕДМЕТ В РУКЕ';grabButton.disabled=true;releaseButton.disabled=false;
+ objectStatus.textContent='В руке: '+heldObject.userData.objectName+'. Взмахни и отпусти, чтобы бросить.';
+ beep(520,.25,heldObject.position);navigator.vibrate?.(30);
+}
+function release(){pressed=false;drop(true);}
+grabButton.addEventListener('click',()=>{press();pressed=false;});
+releaseButton.addEventListener('click',release);
+
+// ---------- Физика ----------
+const pedestals=[[-1.5,-2.2],[0,-3],[1.6,-2.4]].map(([x,z])=>new THREE.Box3(new THREE.Vector3(x-.425,-1.8,z-.425),new THREE.Vector3(x+.425,-.6,z+.425)));
+const near=new THREE.Vector3(),n=new THREE.Vector3();
+function bounce(o,normal){
+ const v=o.userData.v,into=v.dot(normal);
+ if(into>=0)return;
+ if(into<-.8){beep(180+80/o.userData.r,Math.min(.4,-into*.07),o.position);navigator.vibrate?.(15);}
+ v.addScaledVector(normal,-(into<-.5?1.5:1)*into);v.multiplyScalar(.98);
+}
+function physics(dt){
+ for(const o of bodies){
+  if(o===heldObject||!o.userData.awake)continue;
+  const v=o.userData.v,r=o.userData.r,p=o.position;
+  if(gravity)v.y-=7*dt;
+  v.multiplyScalar(1-.15*dt);p.addScaledVector(v,dt);
+  o.rotation.x+=v.z*dt/r*.5;o.rotation.z-=v.x*dt/r*.5;
+  for(const [axis,lo,hi] of [['x',-2.66,2.66],['y',-1.8,2.4],['z',-4.5,8.5]]){
+   if(p[axis]<lo+r){p[axis]=lo+r;bounce(o,n.set(0,0,0).setComponent('xyz'.indexOf(axis),1));}
+   if(p[axis]>hi-r){p[axis]=hi-r;bounce(o,n.set(0,0,0).setComponent('xyz'.indexOf(axis),-1));}
+  }
+  for(const box3 of pedestals){
+   box3.clampPoint(p,near);n.copy(p).sub(near);
+   const d=n.length();
+   if(d>=r)continue;
+   if(d<1e-4){n.set(0,1,0);p.y=box3.max.y+r;}else p.addScaledVector(n.normalize(),r-d);
+   bounce(o,n);
+  }
+  for(const other of bodies){
+   if(other===o||other===heldObject)continue;
+   n.copy(p).sub(other.position);
+   const d=n.length(),min=r+other.userData.r;
+   if(d>=min||d<1e-4)continue;
+   n.divideScalar(d);p.addScaledVector(n,min-d);
+   const hitSpeed=near.copy(v).sub(other.userData.v).dot(n);
+   if(hitSpeed<0){v.addScaledVector(n,-hitSpeed*.8);other.userData.v.addScaledVector(n,hitSpeed*.8);other.userData.awake=true;beep(320,.2,p);}
+  }
+  v.x*=1-dt*(p.y<-1.79+r?2:0);v.z*=1-dt*(p.y<-1.79+r?2:0);
+ }
+}
+// ---------- Ходьба ----------
+const stick={x:0,y:0},walkDir=new THREE.Vector3();
+let stickTurn=0;
+try{stickTurn=Number(localStorage.getItem('vrStick'))||0;}catch(e){}
+const blocked=p=>pedestals.some(b=>p.x>b.min.x-.3&&p.x<b.max.x+.3&&p.z>b.min.z-.3&&p.z<b.max.z+.3);
+function walk(dt){
+ let x=stick.x,y=stick.y;
+ for(let i=0;i<stickTurn;i++)[x,y]=[-y,x];
+ if(!x&&!y)return;
+ camera.getWorldDirection(walkDir);walkDir.y=0;walkDir.normalize(); // вперёд = куда смотришь
+ const speed=1.8*dt,dx=(walkDir.x*-y-walkDir.z*x)*speed,dz=(walkDir.z*-y+walkDir.x*x)*speed;
+ const p=camera.position.clone();
+ p.x=THREE.MathUtils.clamp(p.x+dx,-2.3,2.3);
+ if(!blocked(p))camera.position.x=p.x;else p.x=camera.position.x;
+ p.z=THREE.MathUtils.clamp(p.z+dz,-4,8);
+ if(!blocked(p))camera.position.z=p.z;
+ shoulder.set(camera.position.x+.2,-.3,camera.position.z); // тело с рукой идут вместе
+}
+let prevTime=performance.now();
+function step(){
+ const now=performance.now(),dt=Math.min((now-prevTime)/1000,.033);prevTime=now;
+ if(dt<=0)return;
+ walk(dt);
+ // скорость взмаха (запоминается на мгновение, чтобы успеть отпустить)
+ n.copy(aimDirection).sub(lastAim).divideScalar(dt);lastAim.copy(aimDirection);
+ if(n.length()>swing.length())swing.copy(n);else swing.multiplyScalar(Math.exp(-7*dt));
+ // резкий взмах по предмету толкает его
+ if(!heldObject&&selectedObject&&n.length()>4.5){
+  selectedObject.userData.v.copy(n).multiplyScalar(.8).addScaledVector(aimDirection,1.5).clampLength(0,6);
+  selectedObject.userData.awake=true;beep(240,.25,selectedObject.position);
+ }
+ if(heldObject){
+  holdPoint.set(0,.15,-.85);handRoot.localToWorld(holdPoint);
+  heldObject.position.lerp(holdPoint,1-Math.exp(-14*dt));heldObject.quaternion.slerp(handRoot.quaternion,.2);
+ }
+ physics(dt);
+ // пальцы
+ curl+=((heldObject?.65:pressed?1.25:.15)-curl)*(1-Math.exp(-12*dt));
+ joints.forEach((g,i)=>{const c=curl*(1+i*.05)+Math.sin(now/700+i)*.025;g[0].rotation.x=c*.8;g[1].rotation.x=c;g[2].rotation.x=c*.7;});
+ thumb.quaternion.setFromAxisAngle(thumbAxis,curl*.75);
+ // ладонь к себе полсекунды открывает меню
+ n.copy(camera.position).sub(aimOrigin).normalize();
+ const facing=aimDirection.dot(n)>.65;
+ palmTime=facing?palmTime+dt:0;
+ if(palmTime>.6&&palmTime-dt<=.6&&!menu.visible&&!heldObject)toggleMenu(true);
+}
+
 // Quaternion composition: each new rotation is applied around the hand's current local axis.
 // This prevents yaw/roll from behaving like fixed world-axis movements when the hand is tilted.
 const qPitch=new THREE.Quaternion(),qYaw=new THREE.Quaternion(),qRoll=new THREE.Quaternion();
@@ -401,7 +554,7 @@ function resize(){
  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
 }
 new ResizeObserver(resize).observe(canvas);
- 
+
 // Направления осей: переключаются кнопками и запоминаются.
 const dir={yaw:1,pitch:1,roll:1};
 try{Object.assign(dir,JSON.parse(localStorage.getItem('vrDir')||'{}'));}catch(e){}
@@ -426,10 +579,7 @@ canvas.addEventListener('pointermove',e=>{
 let yaw0=null,gyroOn=false,lastOri=null;
 const gyroEuler=new THREE.Euler(),gyroQ=new THREE.Quaternion(),fixQ=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2);
 const upY=new THREE.Vector3(0,1,0),outZ=new THREE.Vector3(0,0,1);
-const handBase=new THREE.Vector3(.8,-.95,1.2).sub(camera.position);
-function lookAround(yawAngle){ // рука остаётся перед тобой при повороте
- handRoot.position.copy(handBase).applyAxisAngle(upY,yawAngle).add(camera.position);
-}
+function lookAround(){} // поворот головы руку не двигает
 // Три источника по очереди: Sensor API, deviceorientation, «сырой» гироскоп devicemotion.
 const gyroBtn=document.getElementById('gyro');
 const info=document.createElement('div');
@@ -498,7 +648,15 @@ gyroBtn.addEventListener('click',async()=>{
  },3000);
 });
 document.getElementById('recenter').addEventListener('click',()=>{yaw0=null;if(!gyroOn){lookX=lookY=0;camera.quaternion.identity();lookAround(0);}});
- 
+
+const shoulder=new THREE.Vector3(.2,-.3,5.2),armEuler=new THREE.Euler(0,0,0,'YXZ');
+function moveArm(pitchAngle,yawAngle){
+ // около центра рука ходит чуть меньше прицела, чтобы не уезжать с экрана; разворот на 180° полный
+ const up=THREE.MathUtils.clamp(pitchAngle,-1.4,1.4);
+ armEuler.set(up-.3*Math.sin(up),yawAngle-.3*Math.sin(yawAngle),0);
+ handRoot.position.set(.3,-.52,-3.2).applyEuler(armEuler).add(shoulder);
+ handRoot.position.x=THREE.MathUtils.clamp(handRoot.position.x,-2.4,2.4);
+}
 function animate(){
  requestAnimationFrame(animate);
  if(selectedObject && !heldObject){
@@ -515,11 +673,13 @@ function animate(){
  qRoll.setFromAxisAngle(localZ,r*dir.roll);
  finalQ.copy(qPitch).multiply(qYaw).multiply(qRoll);
  handRoot.quaternion.copy(finalQ);
+ moveArm(p*dir.pitch,y*dir.yaw);
  updatePalmAim();
+ step();
  renderer.render(scene,camera);
 }
 animate();
- 
+
 function showAngles(){
  document.getElementById('roll').textContent=raw.roll.toFixed(1)+'°';
  document.getElementById('pitch').textContent=raw.pitch.toFixed(1)+'°';
@@ -530,10 +690,10 @@ let buttonDown=false;
 function setButton(down){
  if(down===buttonDown)return;
  buttonDown=down;
- (down?grabButton:releaseButton).click(); // выключенная кнопка клик игнорирует
+ (down?press:release)();
 }
 function onDisconnected(){
- setButton(false);
+ setButton(false);stick.x=stick.y=0;
  linkState.textContent='● OFFLINE';linkState.style.color='#ffbd70';
  statusEl.textContent='Контроллер отключён. Нажми подключение, чтобы соединиться снова.';
  connectBtn.disabled=false;characteristic=null;
@@ -556,6 +716,7 @@ connectBtn.addEventListener('click',async()=>{
    raw.yaw=d.getInt16(4,true)/100;
    showAngles();
    if(d.byteLength>=7)setButton(d.getUint8(6)===1);
+   if(d.byteLength>=9){stick.x=d.getInt8(7)/127;stick.y=d.getInt8(8)/127;}
   });
   linkState.textContent='● CONNECTED';linkState.style.color='#55e5a5';
   statusEl.textContent='Подключено: '+(device.name||'VR-Controller');
