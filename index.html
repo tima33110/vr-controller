@@ -343,7 +343,7 @@ function updatePalmAim(){
   handRoot.localToWorld(aimOrigin); // центр ладони
   aimDirection.copy(localAimDirection).applyQuaternion(handRoot.quaternion).normalize();
   raycaster.set(aimOrigin,aimDirection);
-  const targets=surfaces.concat(interactables.filter(o=>o!==heldObject));
+  const targets=surfaces.concat(interactables.filter(o=>o!==heldObject),ragParts);
   const hit=raycaster.intersectObjects(targets,false)[0];
   reticle.visible=!!hit;
   if(hit){
@@ -437,39 +437,102 @@ function press(){
  if(menu.visible){choose();return;}
  if(heldObject)return;
  if(gun.visible){shoot();pressTime=performance.now();return;}
+ if(!selectedObject){
+  const h=raycaster.intersectObjects(surfaces.concat(ragParts),false)[0];
+  if(h&&h.object.userData.d){const {d,ends}=h.object.userData;ragGrab={d,i:ends[1]};beep(520,.25,h.point);return;}
+ }
  if(!selectedObject){pressTime=performance.now();return;} // в воздух: считаем долгие нажатия
  heldObject=selectedObject;selectionRing.visible=false;
  grabButton.classList.add('held');grabButton.textContent='ПРЕДМЕТ В РУКЕ';grabButton.disabled=true;releaseButton.disabled=false;
  objectStatus.textContent='В руке: '+heldObject.userData.objectName+'. Взмахни и отпусти, чтобы бросить.';
  beep(520,.25,heldObject.position);navigator.vibrate?.(30);
 }
-function release(){pressed=false;pressTime=0;drop(true);}
+function release(){ragGrab=null;pressed=false;pressTime=0;drop(true);}
 grabButton.addEventListener('click',()=>{press();pressed=false;});
 releaseButton.addEventListener('click',release);
 
 for(const o of bodies){o.position.y=-1.8+o.userData.r;o.userData.home.copy(o.position);}
-const dummies=[];
+// ---------- Манекены-рагдоллы ----------
+const dummies=[],ragParts=[];
+// точки: голова, грудь, таз, локоть и кисть (л, п), колено и стопа (л, п)
+const POSE=[[0,1.75],[0,1.42],[0,.92],[-.34,1.14],[-.42,.84],[.34,1.14],[.42,.84],[-.13,.5],[-.15,.09],[.13,.5],[.15,.09]];
+const BONES=[[0,1,.07,'head'],[1,2,.18,'torso'],[1,3,.065,'armL'],[3,4,.055,'armL'],[1,5,.065,'armR'],[5,6,.055,'armR'],[2,7,.09,'legL'],[7,8,.08,'legL'],[2,9,.09,'legR'],[9,10,.08,'legR']];
+const ZONE={armL:[3,4],armR:[5,6],legL:[7,8],legR:[9,10]};
+const up=new THREE.Vector3(0,1,0),tmp=new THREE.Vector3();
+let ragGrab=null,ragAcc=0;
+const posePoint=(d,i,out)=>out.set(POSE[i][0],0,0).applyAxisAngle(up,d.yaw).add(d.base).setY(-1.8+POSE[i][1]);
 function spawnDummy(){
- if(dummies.length>=8)removeBody(dummies.shift());
- const root=new THREE.Mesh(new THREE.BoxGeometry(.7,1.6,.45),new THREE.MeshBasicMaterial({visible:false}));
- const skin=new THREE.MeshStandardMaterial({color:0xd9a066,roughness:.7});
- const part=(geo,x,y,tilt=0)=>{const m=new THREE.Mesh(geo,skin);m.position.set(x,y,0);m.rotation.z=tilt;m.castShadow=true;root.add(m);};
- const limb=(r,len)=>new THREE.CapsuleGeometry(r,len,4,10);
- part(new THREE.SphereGeometry(.17,20,16),0,.62);
- part(limb(.18,.3),0,.16);
- for(const k of [-1,1]){part(limb(.065,.5),k*.3,.1,k*.22);part(limb(.085,.55),k*.11,-.45);}
+ if(dummies.length>=6)removeDummy(dummies[0]);
  const f=camera.getWorldDirection(new THREE.Vector3());f.y=0;f.normalize();
- root.position.copy(camera.position).addScaledVector(f,4);root.position.y=-.4;
- Object.assign(root.userData,{objectName:'Манекен',r:.8,v:new THREE.Vector3(),awake:true,upright:true,home:new THREE.Vector3(root.position.x,-1,root.position.z)});
- scene.add(root);bodies.push(root);dummies.push(root);
+ const d={base:camera.position.clone().addScaledVector(f,4),yaw:Math.atan2(-f.x,-f.z),meshes:[],limp:0,dead:false,weak:{}};
+ d.pts=POSE.map((_,i)=>{const p=posePoint(d,i,new THREE.Vector3());return {p,o:p.clone()};});
+ d.len=BONES.map(([i,j])=>d.pts[i].p.distanceTo(d.pts[j].p));
+ d.mat=new THREE.MeshStandardMaterial({color:0xd9a066,roughness:.7});
+ const add=(geo,zone,ends)=>{const m=new THREE.Mesh(geo,d.mat);m.castShadow=true;m.userData={d,zone,ends};scene.add(m);d.meshes.push(m);ragParts.push(m);};
+ BONES.forEach(([i,j,r,zone],k)=>add(new THREE.CapsuleGeometry(r,d.len[k],4,10),zone,[i,j]));
+ add(new THREE.SphereGeometry(.17,20,16),'head',[0,0]);
+ dummies.push(d);drawDummy(d);
 }
-function removeBody(o){
- if(heldObject===o)drop(false);
- if(selectedObject===o){selectedObject=null;selectionRing.visible=false;}
- bodies.splice(bodies.indexOf(o),1);scene.remove(o);
- o.traverse(m=>{m.geometry?.dispose();m.material?.dispose();});
+function removeDummy(d){
+ if(ragGrab?.d===d)ragGrab=null;
+ d.meshes.forEach(m=>{scene.remove(m);m.geometry.dispose();ragParts.splice(ragParts.indexOf(m),1);});
+ d.mat.dispose();dummies.splice(dummies.indexOf(d),1);
 }
-function clearDummies(){dummies.splice(0).forEach(removeBody);}
+function clearDummies(){[...dummies].forEach(removeDummy);}
+function drawDummy(d){
+ d.meshes.forEach(m=>{
+  const [i,j]=m.userData.ends,a=d.pts[i].p,b=d.pts[j].p;
+  m.position.copy(a).add(b).multiplyScalar(.5);
+  if(i!==j)m.quaternion.setFromUnitVectors(up,tmp.copy(b).sub(a).normalize());
+  m.updateMatrixWorld();
+ });
+}
+function hitDummy(m,point,dir){
+ const {d,zone,ends}=m.userData,now=performance.now();
+ const i=point.distanceTo(d.pts[ends[0]].p)<point.distanceTo(d.pts[ends[1]].p)?ends[0]:ends[1];
+ const power=zone==='torso'?.14:.09;
+ d.pts[i].o.addScaledVector(dir,-power); // толчок: сдвигаем «прошлую» позицию
+ if(zone==='head'){d.dead=true;d.mat.color.set(0x8a7260);}
+ else if(zone==='torso'){d.limp=now+3000;d.pts[2].o.addScaledVector(dir,-.08);}
+ else d.weak[zone]=now+3000;
+}
+function ragStep(now){
+ const h=1/60;
+ for(const d of dummies){
+  const held=ragGrab?.d===d;
+  if(held)d.limp=now+1500;
+  for(const q of d.pts){
+   tmp.copy(q.p).sub(q.o).multiplyScalar(.99);q.o.copy(q.p);q.p.add(tmp);
+   if(gravity)q.p.y-=7*h*h;
+  }
+  if(!d.dead&&now>d.limp){ // мышцы тянут к стойке
+   const drop=(d.weak.legL>now||d.weak.legR>now)?.35:0;
+   d.base.lerp(tmp.copy(d.pts[2].p),.03);
+   d.pts.forEach((q,i)=>{
+    if(Object.entries(ZONE).some(([z,ids])=>d.weak[z]>now&&ids.includes(i)))return;
+    posePoint(d,i,tmp);if(i<7)tmp.y-=drop;
+    q.p.lerp(tmp,.09);q.o.lerp(tmp,.07);
+   });
+  }
+  if(held){holdPoint.set(0,.15,-.85);handRoot.localToWorld(holdPoint);d.pts[ragGrab.i].p.lerp(holdPoint,.35);}
+  for(let it=0;it<6;it++){
+   BONES.forEach(([i,j],k)=>{
+    const a=d.pts[i].p,b=d.pts[j].p;tmp.copy(b).sub(a);
+    const len=tmp.length()||1e-4;tmp.multiplyScalar((len-d.len[k])/len*.5);a.add(tmp);b.sub(tmp);
+   });
+   for(const [i,j,min] of [[0,2,.75],[1,8,.8],[1,10,.8],[7,9,.18],[8,10,.18]]){ // чтобы не складывался в точку
+    const a=d.pts[i].p,b=d.pts[j].p;tmp.copy(b).sub(a);
+    const len=tmp.length()||1e-4;if(len>=min)continue;
+    tmp.multiplyScalar((len-min)/len*.5);a.add(tmp);b.sub(tmp);
+   }
+   d.pts.forEach((q,i)=>{
+    const floor=-1.8+(i===0?.17:i<3?.16:.08);
+    if(q.p.y<floor){q.p.y=floor;q.o.x+=(q.p.x-q.o.x)*.1;q.o.z+=(q.p.z-q.o.z)*.1;}
+   });
+  }
+  drawDummy(d);
+ }
+}
 const standing=new THREE.Quaternion();
 
 // ---------- Меню: 3 долгих нажатия по 2 секунды ----------
@@ -532,7 +595,24 @@ const spark=flash.clone();
 const tracer=new THREE.Line(new THREE.BufferGeometry(),new THREE.LineBasicMaterial({color:0xffe9a8}));
 tracer.frustumCulled=false;
 for(const m of [flash,spark,tracer]){m.visible=false;scene.add(m);}
-let shotTime=0;
+let shotTime=0,ammo=8,reloadStart=0;
+const mag=new THREE.Mesh(new THREE.BoxGeometry(.14,.34,.18),new THREE.MeshStandardMaterial({color:0x151820,metalness:.5,roughness:.4}));
+mag.position.set(0,-.55,.37);mag.rotation.x=-.25;gun.add(mag);
+const ammoCanvas=document.createElement('canvas');ammoCanvas.width=192;ammoCanvas.height=64;
+const ammoMap=new THREE.CanvasTexture(ammoCanvas);ammoMap.colorSpace=THREE.SRGBColorSpace;
+const ammoSprite=new THREE.Sprite(new THREE.SpriteMaterial({map:ammoMap,depthTest:false,fog:false}));
+ammoSprite.scale.set(.36,.12,1);ammoSprite.position.set(.3,.3,.3);ammoSprite.renderOrder=20;gun.add(ammoSprite);
+function drawAmmo(){
+ const g=ammoCanvas.getContext('2d');
+ g.fillStyle='#10202f';g.fillRect(0,0,192,64);
+ g.fillStyle=ammo?'#e8fbff':'#ffc46b';g.font='bold 40px sans-serif';g.textAlign='center';g.textBaseline='middle';
+ g.fillText(reloadStart?'···':ammo+' / 8',96,34);ammoMap.needsUpdate=true;
+}
+drawAmmo();
+function reload(){
+ if(!gun.visible||reloadStart||ammo===8)return;
+ reloadStart=performance.now();beep(300,.3);drawAmmo();
+}
 function bang(){
  if(!audio)return;
  const b=audio.createBuffer(1,audio.sampleRate*.18,audio.sampleRate),d=b.getChannelData(0);
@@ -541,10 +621,12 @@ function bang(){
  src.connect(g).connect(audio.destination);src.start();
 }
 function shoot(){
- if(performance.now()-shotTime<150)return;
+ if(performance.now()-shotTime<150||reloadStart)return;
+ if(!ammo){beep(1600,.12);return;}
+ ammo--;drawAmmo();
  shotTime=performance.now();updatePalmAim();
  const muzzle=gun.localToWorld(new THREE.Vector3(0,0,-.65));
- const hit=raycaster.intersectObjects(surfaces.concat(bodies),false)[0];
+ const hit=raycaster.intersectObjects(surfaces.concat(bodies,ragParts),false)[0];
  const end=hit?hit.point.clone():aimOrigin.clone().addScaledVector(aimDirection,50);
  flash.position.copy(muzzle);spark.position.copy(end);spark.visible=!!hit;flash.visible=tracer.visible=true;
  tracer.geometry.setFromPoints([muzzle,end]);
@@ -552,6 +634,7 @@ function shoot(){
   const o=hit.object;o.userData.v.addScaledVector(aimDirection,5).y+=2;o.userData.v.clampLength(0,10);o.userData.awake=true;
   if(o.userData.upright)o.rotateX(-.9); // манекен заваливается
  }
+ if(hit&&hit.object.userData.d)hitDummy(hit.object,hit.point,aimDirection);
  bang();navigator.vibrate?.(40);
 }
 function effects(now){
@@ -559,6 +642,10 @@ function effects(now){
  if(age>70)flash.visible=tracer.visible=false;
  if(age>180)spark.visible=false;
  gun.position.set(0,.2,-.4+Math.max(0,1-age/140)*.22); // отдача
+ const t=reloadStart?Math.min(1,(now-reloadStart)/1000):0;
+ gun.rotation.z=Math.sin(t*Math.PI)*.6; // наклон при перезарядке
+ mag.position.y=-.55-Math.sin(t*Math.PI)*.6; // магазин выходит и вставляется
+ if(t>=1){reloadStart=0;ammo=8;beep(900,.3);drawAmmo();}
 }
 
 // ---------- Физика ----------
@@ -639,6 +726,7 @@ function step(){
  // скорость взмаха (запоминается на мгновение, чтобы успеть отпустить)
  n.copy(aimDirection).sub(lastAim).divideScalar(dt);lastAim.copy(aimDirection);
  if(n.length()>swing.length())swing.copy(n);else swing.multiplyScalar(Math.exp(-7*dt));
+ if(!pressed&&n.y<-3.5)reload(); // взмах вниз
  // резкий взмах по предмету толкает его
  if(!heldObject&&selectedObject&&n.length()>4.5){
   selectedObject.userData.v.copy(n).multiplyScalar(.8).addScaledVector(aimDirection,1.5).clampLength(0,6);
@@ -649,6 +737,7 @@ function step(){
   heldObject.position.lerp(holdPoint,1-Math.exp(-14*dt));heldObject.quaternion.slerp(handRoot.quaternion,.2);
  }
  physics(dt);
+ for(ragAcc+=dt;ragAcc>=1/60;ragAcc-=1/60)ragStep(performance.now());
  // пальцы
  curl+=((gun.visible?.85:heldObject?.65:pressed?1.25:.15)-curl)*(1-Math.exp(-12*dt));
  joints.forEach((g,i)=>{const c=curl*(1+i*.05)+Math.sin(now/700+i)*.025;g[0].rotation.x=c*.8;g[1].rotation.x=c;g[2].rotation.x=c*.7;});
