@@ -145,7 +145,7 @@ function animate(){
  const p=(raw.pitch-zero.pitch)*s;
  const y=(raw.yaw-zero.yaw)*s;
  // Visual mapping: roll twists the wrist, pitch tilts forward/back, yaw turns left/right.
- handRoot.rotation.set(THREE.MathUtils.degToRad(p),THREE.MathUtils.degToRad(y),THREE.MathUtils.degToRad(-r));
+ handRoot.rotation.set(THREE.MathUtils.degToRad(-p),THREE.MathUtils.degToRad(y),THREE.MathUtils.degToRad(-r));
  renderer.render(scene,camera);
 }
 animate();
