@@ -92,6 +92,15 @@ const linkState=document.getElementById('linkState');
 const connectBtn=document.getElementById('connect');
 let device=null, characteristic=null;
 let raw={roll:0,pitch:0,yaw:0}, zero={roll:0,pitch:0,yaw:0};
+// Опережение: Bluetooth приходит с задержкой, а камера по гироскопу телефона нет, поэтому руку чуть «подталкиваем» по скорости
+const vel={roll:0,pitch:0,yaw:0,t:0};
+let leadMs=80;try{leadMs=Number(localStorage.getItem('vrLead')??80);}catch(e){}
+const wrap180=a=>((a+540)%360+360)%360-180;
+function ahead(axis){
+ const age=(performance.now()-vel.t)/1000;
+ if(!vel.t||age>.3)return 0;
+ return THREE.MathUtils.clamp(vel[axis]*(age+leadMs/1000),-25,25);
+}
 const sens=document.getElementById('sensitivity');
 document.getElementById('sensValue').textContent=Number(sens.value).toFixed(1)+'×';
 sens.addEventListener('input',()=>document.getElementById('sensValue').textContent=Number(sens.value).toFixed(1)+'×');
@@ -383,6 +392,8 @@ const pages={
  spawn:[['МАНЕКЕН',()=>spawnDummy()],['УБРАТЬ МАНЕКЕНОВ',()=>clearDummies()],['◂ НАЗАД','main']],
  settings:[[()=>'ГРАВИТАЦИЯ: '+(gravity?'ВКЛ':'ВЫКЛ'),()=>{gravity=!gravity;bodies.forEach(o=>{o.userData.awake=true;if(!gravity)o.userData.v.y+=.35;});}],
   ['ВЕРНУТЬ ПРЕДМЕТЫ',()=>{drop(false);setSelected(null);restoreObjects();bodies.forEach(o=>{o.position.copy(o.userData.home);o.quaternion.identity();o.userData.v.set(0,0,0);o.userData.awake=false;});}],
+  [()=>'ДИАГНОСТИКА: '+(diag.style.display==='none'?'ВЫКЛ':'ВКЛ'),()=>{diag.style.display=diag.style.display==='none'?'block':'none';}],
+  [()=>'ОПЕРЕЖЕНИЕ РУКИ: '+leadMs+' мс',()=>{leadMs=leadMs>=160?0:leadMs+40;try{localStorage.setItem('vrLead',leadMs);}catch(e){}}],
   ['ЦЕНТРОВАТЬ РУКУ',()=>document.getElementById('recenter').click()],
   [()=>'ВОССТАНОВЛЕНИЕ НПС: '+(restoreNpc?'ВКЛ':'ВЫКЛ'),()=>{restoreNpc=!restoreNpc;try{localStorage.setItem('vrRestoreNpc',restoreNpc?1:0);}catch(e){}}],
   ['ПОВЕРНУТЬ СТИК',()=>{stickTurn=(stickTurn+1)%4;try{localStorage.setItem('vrStick',stickTurn);}catch(e){}}],
@@ -455,7 +466,7 @@ function press(){
   }
  }
  if(!selectedObject&&!gun.visible&&!saber.visible&&aimDirection.y>-.8){ // два быстрых нажатия: выровнять руку
-  if(performance.now()-lastTap<450){zero.yaw=raw.yaw;beep(990,.3);objectStatus.textContent='Рука выровнена.';lastTap=0;pressTime=0;return;}
+  if(performance.now()-lastTap<450){zero.yaw=raw.yaw;yaw0=null;beep(990,.3);objectStatus.textContent='Рука выровнена.';lastTap=0;pressTime=0;return;}
   lastTap=performance.now();
  }
  if(!selectedObject&&aimDirection.y<-.8){holsterAt=pressTime=performance.now();return;} // кобура: рука вниз
@@ -1317,6 +1328,19 @@ function debrisStep(dt,now){
  }
 }
 
+// ---------- Диагностика: что видит камера и где рука ----------
+const diag=document.createElement('div');
+diag.style.cssText='display:none;position:fixed;top:6px;left:6px;z-index:99;font:12px monospace;background:#000b;color:#9fffe0;padding:6px 8px;border-radius:6px;pointer-events:none;white-space:pre';
+document.body.appendChild(diag);
+const diagV=new THREE.Vector3(),diagD=new THREE.Vector3();
+function diagStep(){
+ if(diag.style.display==='none')return;
+ camera.getWorldDirection(diagD);
+ const camYaw=Math.atan2(-diagD.x,-diagD.z)*57.3,camPitch=Math.asin(diagD.y)*57.3;
+ diagV.copy(handRoot.position);camera.worldToLocal(diagV);
+ const az=Math.atan2(diagV.x,-diagV.z)*57.3,el=Math.atan2(diagV.y,-diagV.z)*57.3;
+ diag.textContent=`рука-датчик yaw ${yawSum.toFixed(0)}  pitch ${(raw.pitch-zero.pitch).toFixed(0)}  roll ${(raw.roll-zero.roll).toFixed(0)}\nкамера yaw ${camYaw.toFixed(0)}  pitch ${camPitch.toFixed(0)}\nрука на экране: угол ${az.toFixed(0)}  высота ${el.toFixed(0)}  дальность ${diagV.length().toFixed(2)} м`;
+}
 // ---------- Физика ----------
 const pedestals=[].map(([x,z])=>new THREE.Box3(new THREE.Vector3(x-.425,-1.8,z-.425),new THREE.Vector3(x+.425,-.6,z+.425)));
 const near=new THREE.Vector3(),n=new THREE.Vector3();
@@ -1393,7 +1417,7 @@ function step(){
  if(pressed&&ammo&&gun.visible&&GUNS[gunType].auto&&!menu.visible)shoot(); // очередь
  tickTimer(now);
  effects(now);
- saberStep(dt,now);window.__hook?.({get ragGrab(){return ragGrab},set ragGrab(v){ragGrab=v;}});debrisStep(dt,now);casingStep(dt,now);bloodStep(dt);
+ saberStep(dt,now);diagStep();window.__hook?.({get ragGrab(){return ragGrab},set ragGrab(v){ragGrab=v;}});debrisStep(dt,now);casingStep(dt,now);bloodStep(dt);
  // скорость взмаха (запоминается на мгновение, чтобы успеть отпустить)
  n.copy(aimDirection).sub(lastAim).divideScalar(dt);lastAim.copy(aimDirection);
  if(n.length()>swing.length())swing.copy(n);else swing.multiplyScalar(Math.exp(-7*dt));
@@ -1530,9 +1554,9 @@ document.getElementById('recenter').addEventListener('click',()=>{yaw0=null;if(!
 
 const shoulder=new THREE.Vector3(0,-.3,5.2),armEuler=new THREE.Euler(0,0,0,'YXZ');
 function moveArm(pitchAngle,yawAngle){
- // около центра рука ходит чуть меньше прицела, чтобы не уезжать с экрана; разворот на 180° полный
+ // рука и прицел всегда поворачиваются на один и тот же угол
  const up=THREE.MathUtils.clamp(pitchAngle,-1.4,1.4);
- armEuler.set(up-.3*Math.sin(up),yawAngle-.3*Math.sin(yawAngle),0);
+ armEuler.set(up,yawAngle,0); // рука двигается ровно на тот же угол, что и прицел
  handRoot.position.set(.45,-.02,-1.8).applyEuler(armEuler).add(shoulder);
 
 }
@@ -1544,9 +1568,9 @@ function animate(){
   selectionRing.quaternion.copy(selectedObject.quaternion);
  }
  const s=Number(sens.value);
- const r=THREE.MathUtils.degToRad((raw.roll-zero.roll)*s);
- const p=THREE.MathUtils.degToRad((raw.pitch-zero.pitch)*s);
-  const dYaw=((raw.yaw-zero.yaw)%360+540)%360-180; // без скачка на ±180°
+ const r=THREE.MathUtils.degToRad((raw.roll+ahead('roll')-zero.roll)*s);
+ const p=THREE.MathUtils.degToRad((raw.pitch+ahead('pitch')-zero.pitch)*s);
+  const dYaw=((raw.yaw+ahead('yaw')-zero.yaw)%360+540)%360-180; // без скачка на ±180°
  yawSum=dYaw===0?0:yawSum+((dYaw-yawSum)%360+540)%360-180;
  const y=THREE.MathUtils.degToRad(yawSum*s);
  // Наклон вниз = рука вниз. Multiplication order makes yaw and roll local to the hand.
@@ -1593,9 +1617,11 @@ connectBtn.addEventListener('click',async()=>{
   await characteristic.startNotifications();
   characteristic.addEventListener('characteristicvaluechanged',event=>{
    const d=event.target.value;if(d.byteLength<6)return;
-   raw.roll=d.getInt16(0,true)/100;
-   raw.pitch=d.getInt16(2,true)/100;
-   raw.yaw=d.getInt16(4,true)/100;
+   const nr=d.getInt16(0,true)/100,np=d.getInt16(2,true)/100,ny=d.getInt16(4,true)/100,tNow=performance.now(),dtp=(tNow-vel.t)/1000;
+   if(vel.t&&dtp>.004&&dtp<.5){
+    vel.roll+=(wrap180(nr-raw.roll)/dtp-vel.roll)*.35;vel.pitch+=(wrap180(np-raw.pitch)/dtp-vel.pitch)*.35;vel.yaw+=(wrap180(ny-raw.yaw)/dtp-vel.yaw)*.35;
+   }
+   vel.t=tNow;raw.roll=nr;raw.pitch=np;raw.yaw=ny;
    showAngles();
    if(d.byteLength>=7)setButton(d.getUint8(6)===1);
    if(d.byteLength>=9){stick.x=d.getInt8(7)/127;stick.y=d.getInt8(8)/127;}
